@@ -38,6 +38,7 @@ obmedzeniami: [ADR 008](decisions/008-rozsirenie-rozsahu-na-navigaciu-a-hru.md).
 
 | Dokument | Čo je v ňom |
 |---|---|
+| [Prezentácia pre vedúceho](2026-09-17-prezentacia-pre-veduceho.md) | scenár návrhu témy na 13 minút: poradie slidov s časmi, pôvod každého čísla, otázky, na ktoré sa treba pripraviť; zdroj slidov v [`prezentacia/`](prezentacia/2026-09-17-navrh-projektu/) |
 | [Plán inžinierskeho projektu](2026-09-05-plan-inzinierskeho-projektu.md) | tri semestre po 125 h: cieľ, pracovné balíky s hodinami, akceptačné kritériá, čo sa vypúšťa pri sklzu |
 | [Predbežné výsledky 0.3.1](2026-10-03-predbezne-vysledky-0.3.1.md) | voľný beh v break roome: fit z dvoch značiek drží na centimetre a desatiny stupňa, jedna značka nie; skoky mapy bez straty trackingu; čo zmeniť na formálnom teste |
 | [Návrh lokalizácie bez značiek](2026-10-02-navrh-lokalizacie-bez-znaciek.md) | VPS rozhodnuté v [ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md), mozaiky otvorené: poloha z obrazu (VPS cez COLMAP + HLoc) a nenápadné mozaiky proti driftu, riziká, odhady, poradie |
