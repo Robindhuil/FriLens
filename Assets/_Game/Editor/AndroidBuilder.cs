@@ -25,10 +25,10 @@ namespace FriLens.EditorTools
     public static class AndroidBuilder
     {
         /// <summary>Human-readable version. Also the name of the output folder.</summary>
-        public const string Version = "0.3.2-alpha";
+        public const string Version = "0.4.0-alpha";
 
         /// <summary>Android versionCode. Must go up on every build Android is asked to install over another.</summary>
-        public const int VersionCode = 15;
+        public const int VersionCode = 16;
 
         const string ProductName = "FriLens";
 
@@ -53,6 +53,9 @@ namespace FriLens.EditorTools
 
             PlayerSettings.bundleVersion = Version;
             PlayerSettings.Android.bundleVersionCode = VersionCode;
+            // MonitorLink otvára TCP na 127.0.0.1 (adb reverse k notebooku). Bez povolenia
+            // INTERNET Android socket odmietne a monitor nedostane nič, appka o tom nepovie.
+            PlayerSettings.Android.forceInternetPermission = true;
             AssetDatabase.SaveAssets();
 
             var folder = OutputFolder();

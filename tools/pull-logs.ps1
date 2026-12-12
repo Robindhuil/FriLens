@@ -1,4 +1,4 @@
-﻿# Stiahne CSV logy FriLens z telefónu cez USB a k nim výpis logcatu.
+﻿# Stiahne CSV logy FriLens z telefónu cez USB, priečinky mapovacích prechodov a k nim výpis logcatu.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\pull-logs.ps1
 #   powershell -ExecutionPolicy Bypass -File tools\pull-logs.ps1 -Out D:\logy -Logcat
@@ -44,6 +44,19 @@ if (-not $files) {
         & $adb pull $file $target | Out-Null
         Write-Host "stiahnutý $name"
     }
+}
+
+# Priečinky mapovacích prechodov (-mapN): snímky, frames.csv, capture.json.
+$dirs = & $adb shell "ls -d $remote/frilens-*-map* 2>/dev/null" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+foreach ($dir in $dirs) {
+    $name = Split-Path $dir -Leaf
+    $target = Join-Path $Out $name
+    if (Test-Path (Join-Path $target 'frames.csv')) {
+        Write-Host "už je   $name\"
+        continue
+    }
+    & $adb pull $dir $Out | Out-Null
+    Write-Host "stiahnutý $name\ ($((Get-ChildItem $target -Filter *.jpg).Count) snímok)"
 }
 
 if ($Logcat) {

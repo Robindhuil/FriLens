@@ -8,6 +8,29 @@ miesto, kde sa mení.
 Nový build: zdvihnúť `Version` aj `VersionCode`, dopísať riadok sem, spustiť
 `FriLens > Build Android <verzia>`.
 
+## [0.4.0-alpha] — nevydané
+
+Prvá verzia pre mapovanie interiéru telefónom
+([ADR 012](docs/decisions/012-poloha-z-obrazu-namiesto-znaciek.md),
+[návrh domáceho testu](docs/2026-12-12-navrh-domaceho-testu-mapovania.md)).
+
+### Added
+
+- **Mapovací režim**, tlačidlo `map` vedľa `rec`. Každých 30 cm alebo 10° otočenia uloží snímku
+  kamery z ARCore (najviac 1920×1080, JPEG 90) s pózou a intrinzikami do priečinka
+  `frilens-…-mapN` vedľa logu: `NNNNN.jpg`, `frames.csv`, `capture.json`. Pri otáčaní nad 60°/s
+  snímku odloží, kým sa pohyb nespomalí. Tlačidlo ukazuje počet uložených snímok.
+- **Spojenie s monitorom na notebooku** cez USB (`adb reverse`, port 47800): póza 10×
+  za sekundu, náhľad 2× za sekundu, body ARCore raz za sekundu a každá snímka. Kým monitor
+  nebeží, appka správy ani nestavia.
+- Udalosti `map-start …`, `map-stop …; saved N of M; failed K` v hlavnom logu.
+
+### Changed
+
+- Appka si pýta povolenie `INTERNET`. Bez neho Android nepustí ani spojenie na `127.0.0.1`.
+- Zmena rozlíšenia kamery pri zapnutí `map` môže na chvíľu prerušiť sledovanie, rovnako ako
+  `rec`: zapínať pred prechodom, nie počas neho.
+
 ## [0.3.2-alpha] — nevydané
 
 Posledná verzia, ktorá mení zarovnanie zo značiek. Potom sa zmrazí — prečo a za akých podmienok sa
