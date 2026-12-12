@@ -990,3 +990,17 @@ py C:/Users/robob/.claude/plan.py edit "Výpočet mapy a lokalizácia" --stav Bl
 
 Skutočný prechod z telefónu: či `camera_roll_deg` vyjde násobok 90°, či sedia intrinziky
 z ARCore a aká je presnosť. To je domáci test.
+
+## Výsledok a odchýlky (2026-12-12)
+
+- `--selftest` 23/23. `--smoke` na `sacre_coeur`: 10/10 snímok, 1 kus, 1791 bodov,
+  reprojekcia 0,98 px, lokalizácia 3/3, 51 s.
+- **`DataLoader` bez workerov** (`single_process_loading`, volá ju `confs()`). Prvý smoke
+  spadol na `WinError 1455`: párovanie v hloc spúšťa päť procesov, každý si nahrá celý torch
+  s CUDA (~1,4 GB pridelenej pamäte) a vedľa otvoreného Unity (13 GB) došiel stránkovací súbor.
+  Spadnutý proces navyše ostal visieť so štyrmi workermi.
+- **`build` a `localize` sú rozdelené** na výpočet a `finish_build` / `finish_localize`, aby sa
+  vyhodnotenie dalo overiť bez nového SfM. Overené na mape zo smoke s umelým prechodom (mierka
+  0,5, kurz 30°, obraz otočený o −90°): mierka aj otočenie vyšli presne, lokalizácia v tej istej
+  relácii aj „inom dni“ s chybou 0. `finish_localize` si preto sama vytvára výstupný priečinok.
+- Skutočný prechod z telefónu ostáva na domáci test.

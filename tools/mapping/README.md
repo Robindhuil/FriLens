@@ -4,7 +4,7 @@ Nástroje na mapovanie interiéru telefónom, s ktorým sa potom určuje poloha 
 zarovnania zo značiek. Prečo a ako, je v
 [návrhu lokalizácie bez značiek](../../docs/2026-10-02-navrh-lokalizacie-bez-znaciek.md).
 
-Zatiaľ je tu príprava notebooku a monitor. Mapovací režim v appke a výpočet mapy pribudnú
+Je tu príprava notebooku, monitor a výpočet mapy; mapovací režim je vo FriLens od 0.4.0-alpha
 ([návrh domáceho testu](../../docs/2026-12-12-navrh-domaceho-testu-mapovania.md)).
 
 ## Príprava notebooku
@@ -72,6 +72,34 @@ pri `replay` vedľa logu. Formát správ z telefónu je opísaný v [`protocol.p
 obsadený MCP doplnok Blendera, a kým je Blender otvorený, klient by sa rozprával s ním
 (`h2 protocol error`). Viewer sa spúšťa sám a ostáva otvorený aj po skončení monitora; ďalšie
 spustenie ho použije znova.
+
+## Mapa a lokalizácia
+
+```powershell
+$py = "$env:USERPROFILE\frilens-venv\Scripts\python.exe"
+& $py tools\mapping\frilens_map.py --selftest      # matematika bez hloc
+& $py tools\mapping\frilens_map.py --smoke         # hloc na vzorke sacre_coeur (prvýkrát sťahuje váhy)
+& $py tools\mapping\frilens_map.py build <logs>\frilens-…-map1
+& $py tools\mapping\frilens_map.py localize <logs>\frilens-…-map1-hloc <logs>\frilens-…-map2
+```
+
+`build` píše vedľa prechodu priečinok `…-hloc` s mapou (`sfm/`), nasadením na ARCore
+(`alignment.json`), správou (`report.md`), pôdorysom (`plan.png`: zelené snímky sú v mape,
+červené nie) a mračnom bodov pre Rerun (`map.rrd`). `localize` píše do `…-hloc\localize-…`
+správu a `results.csv` po snímkach. Prechod z tej istej relácie (rovnaký log) sa porovnáva
+s pózou ARCore priamo, prechod z iného dňa po fite kurzu a posunu. Hranice áno/nie sú zo
+[specu](../../docs/2026-12-12-navrh-domaceho-testu-mapovania.md#kritériá); návratový kód 2
+znamená, že niektorá neprešla.
+
+`camera_roll_deg` v správe je otočenie obrazu voči kamere Unity. Má byť násobok 90°; inak
+snímky a pózy nesedia (zlá `m_Transformation` vo FriLens alebo oneskorená póza).
+
+Prvé spustenie stiahne váhy NetVLAD (529 MB) a LightGlue (45 MB) do
+`%USERPROFILE%\.cache\torch\hub`. Vzorka `sacre_coeur` (10 fotiek) trvá s nimi asi minútu.
+
+Párovanie beží bez procesov `DataLoader`: na Windows si každý nahrá celý PyTorch s CUDA a vedľa
+otvoreného Unity to vyčerpalo stránkovací súbor (`WinError 1455`). Ak sa hlásenie vráti pri
+veľkej mape, treba zavrieť Unity alebo zväčšiť stránkovací súbor.
 
 ## Spojenie s telefónom
 
