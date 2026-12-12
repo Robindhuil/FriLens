@@ -69,8 +69,9 @@ v pôvodnej podobe padajú. Nahrádza ich mapovanie a lokalizácia z obrazu, odh
 | test určovania polohy | 4 – 6 |
 | nasadenie mapy na steny modelu | 6 – 10 |
 
-Akceptačné kritériá semestra sa tým menia tiež. Čo z nich platí, treba dohodnúť s vedúcim
-projektu.
+Akceptačné kritériá semestra sa tým menia tiež. Výstupom semestra 1 sú doterajšie merania
+a analýzy, návrh lokalizácie z obrazu a dôkaz realizovateľnosti z
+[domáceho testu](../2026-12-12-navrh-domaceho-testu-mapovania.md).
 
 **Hrozí kruhovosť.** Mapa nasadená na steny modelu meria polohu v súradniciach modelu. Keď sa
 potom tou istou mapou meria, ako model sedí na budovu, meria sa model modelom

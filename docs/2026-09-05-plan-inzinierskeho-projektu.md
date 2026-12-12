@@ -234,22 +234,27 @@ pri mapovaní ([ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md)).
 ### Dôsledok pre semester 1
 
 Akceptačné kritériá nižšie stoja na značkách, takže sa menia. Koniec semestra je blízko
-a **hodiny sa stále nezapisujú**, hoci to zmena plánu 2026-10-03 určila. Čo sa za semester
-odovzdáva a ktoré kritériá platia, treba dohodnúť s vedúcim projektu. Kým sa to nestane,
-kritériá nižšie sa neprepisujú.
+a **hodiny sa stále nezapisujú**, hoci to zmena plánu 2026-10-03 určila.
+
+Výstup semestra 1 určuje autor projektu: doterajšie merania a analýzy (zarovnanie zo značiek,
+drift, prvé číslo zhody modelu), **návrh lokalizácie z obrazu** ako vylepšenia riešenia so
+značkami a **dôkaz realizovateľnosti** z
+[domáceho testu mapovania](2026-12-12-navrh-domaceho-testu-mapovania.md). Kritériá nižšie sa
+ponechávajú ako záznam pôvodného plánu.
 
 ### Najbližšie kroky v poradí
 
 1. Príprava notebooku: `tools/mapping/setup.ps1`. ✅ 2026-12-12, PyTorch s CUDA beží na RTX 3060.
-2. Export pôdorysu a stien z modelu, potom monitor v Rerune. Najprv prehrá októbrové logy.
-3. Výpočet mapy `tools/mapping/frilens_map.py`, najprv z obyčajného videa.
-4. Mapovací režim vo FriLens: snímky s pózou, stream na notebook cez `adb reverse`.
-5. Test určovania polohy doma, potom nasadenie mapy na steny modelu.
+2. Monitor v Rerune, najprv nad októbrovými logmi.
+3. Mapovací režim vo FriLens: snímky s pózou, stream na notebook cez `adb reverse`.
+4. Výpočet mapy a lokalizácia `tools/mapping/frilens_map.py`.
+5. Domáci test podľa [návrhu](2026-12-12-navrh-domaceho-testu-mapovania.md). Od kroku 3 treba
+   telefón s ARCore; video bez ARCore sa nepoužije.
+6. Fakulta: export pôdorysu a stien z modelu, sken, nasadenie mapy na steny.
 
 Popri tom, mimo poradia:
 
 - telefón podľa [ADR 011](decisions/011-vymena-testovacieho-telefonu.md) a jeho overenie,
-- dohoda s vedúcim o tom, čo sa za semester 1 odovzdáva,
 - terénny test s novým telefónom: `M1`↔`M2` pásmom (očakávané 6,86 m), šírka
   `ra000_corridor_3` (v modeli 3,20 m) a drift pri 50 – 100 m chôdzi. Pod 1 m prístup
   z ADR 012 drží, nad 3 m ho treba prehodnotiť.

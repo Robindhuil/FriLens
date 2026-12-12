@@ -3,6 +3,10 @@
 **Verzia:** 0.3.2-alpha · **Dátum:** 2026-12-12 · **Stav:** prijaté (poradie a overenie),
 otvorené (ktorý telefón)
 
+> **Doplnené 2026-12-12:** Xiaomi 11T Pro ARCore nemá (overené na telefóne).
+> Prvá možnosť nižšie tým odpadá; ďalej sa ide podľa záloh. Domáci test sa robí až na telefóne
+> s ARCore ([návrh testu](../2026-12-12-navrh-domaceho-testu-mapovania.md)).
+
 ## Kontext
 
 Všetky terénne čísla od `0.1.8-alpha` po `0.3.1-alpha` sú z jedného telefónu: **Xiaomi Redmi
@@ -60,7 +64,7 @@ telefónu. Na novom telefóne sa ale drift meria od nuly: porovnanie behu s kore
 len počiatočný odhad a mapu dopočíta COLMAP ([ADR 012](012-poloha-z-obrazu-namiesto-znaciek.md)).
 Kalibrácia telefónu sa tam prejaví hlavne v intrinzikách kamery, ktoré sa dajú dopočítať tiež.
 
-**Test doma nečaká na výber telefónu, ak 11T Pro aspoň trackuje.** Mapovanie bytu a druhý
+**Test doma nečaká na prijatie telefónu, stačí, že trackuje.** Mapovanie bytu a druhý
 prechod porovnávajú výsledok s ARCore v tom istom behu, takže certifikácia na ňom nezáleží.
 Na fakulte už áno.
 
