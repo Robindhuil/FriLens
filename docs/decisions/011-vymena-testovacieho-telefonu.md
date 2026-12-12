@@ -21,6 +21,10 @@ overenie dvoma testami nižšie ešte čaká
 > `NO_PROFILE_UPDATE`. FriLens 0.4.0-alpha preto prejde do Preview. Riadok „REDMI Note 15 Pro“
 > na zozname teda zrejme patrí inému variantu s iným kódovým menom.
 >
+> **Domáci test 2026-12-12 beží na pôvodnom Redmi Note 10 Pro** (`sweet`), ktorý sa zapol
+> a ARCore na ňom funguje ([predbežné výsledky](../2026-12-12-predbezne-vysledky-mapovania.md)).
+> Je to to isté zariadenie ako pri doterajších meraniach, takže prijímanie odpadá.
+>
 > **Poučenie pre ďalší telefón:** názov na zozname nestačí. Pred kúpou alebo požičaním overiť,
 > že Obchod Play ponúka na tom konkrétnom kuse „Služby Google Play pre RR“ na inštaláciu.
 
