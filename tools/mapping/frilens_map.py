@@ -128,6 +128,69 @@ def stats(values):
     return (round(float(np.median(values)), 6), round(float(np.percentile(values, 90)), 6))
 
 
+# --- passes ------------------------------------------------------------------------
+
+
+@dataclass
+class Pass:
+    folder: Path
+    names: list            # "<pass folder>/<file>", relative to folder.parent
+    times: np.ndarray
+    centers: np.ndarray    # COLMAP axes
+    rotations: list        # world_from_camera of the Unity camera, COLMAP axes
+    forwards: np.ndarray   # where the camera looked, COLMAP axes
+    intrinsics: tuple      # fx, fy, cx, cy of the first snapshot
+    width: int
+    height: int
+    info: dict
+
+    @property
+    def session(self):
+        """The session log's stem: passes with the same one share ARCore's coordinates."""
+        return self.folder.name.rsplit("-map", 1)[0]
+
+
+def read_pass(folder):
+    folder = Path(folder)
+    with open(folder / "frames.csv", encoding="utf-8") as handle:
+        rows = [r for r in csv.DictReader(handle) if (folder / r["file"]).exists()]
+    if not rows:
+        raise ValueError(f"{folder}: frames.csv nemá ani jednu snímku, ktorá by na disku existovala")
+
+    names, times, centers, rotations = [], [], [], []
+    for r in rows:
+        c, R = unity_to_colmap([float(r[k]) for k in ("px", "py", "pz")],
+                               [float(r[k]) for k in ("qx", "qy", "qz", "qw")])
+        names.append(f"{folder.name}/{r['file']}")
+        times.append(float(r["time_s"]))
+        centers.append(c)
+        rotations.append(R)
+
+    first = rows[0]
+    info_path = folder / "capture.json"
+    return Pass(
+        folder=folder, names=names, times=np.array(times), centers=np.array(centers),
+        rotations=rotations, forwards=np.array([R[:, 2] for R in rotations]),
+        intrinsics=tuple(float(first[k]) for k in ("fx", "fy", "cx", "cy")),
+        width=int(first["w"]), height=int(first["h"]),
+        info=json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {},
+    )
+
+
+def pairs_from_poses(names, centers, forwards, k=20):
+    """The k nearest snapshots by position that look roughly the same way (under 90° apart)."""
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(centers)
+    _, near = tree.query(centers, k=min(len(names), 3 * k + 1))
+    pairs = set()
+    for i, row in enumerate(np.atleast_2d(near)):
+        kept = [j for j in row if j != i and forwards[i] @ forwards[j] > 0][:k]
+        for j in kept:
+            pairs.add(tuple(sorted((names[i], names[j]))))
+    return pairs
+
+
 # --- selftest ----------------------------------------------------------------------
 
 
@@ -190,7 +253,40 @@ def small_rotation(rng, degrees):
     return np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * k @ k
 
 
-SELFTESTS = (check_math,)
+FRAMES_HEADER = "idx,time_s,file,tracking,px,py,pz,qx,qy,qz,qw,fx,fy,cx,cy,w,h,ang_speed_dps"
+
+
+def write_pass(folder, poses):
+    """A fake pass: one row and one empty JPEG per (position, yaw in degrees)."""
+    folder.mkdir(parents=True)
+    rows = [FRAMES_HEADER]
+    for i, (p, yaw) in enumerate(poses):
+        half = math.radians(yaw) / 2
+        rows.append(f"{i},{i * 0.5:.3f},{i:05d}.jpg,Tracking,{p[0]},{p[1]},{p[2]},"
+                    f"0,{math.sin(half):.6f},0,{math.cos(half):.6f},1500,1500,960,540,1920,1080,5.0")
+        (folder / f"{i:05d}.jpg").write_bytes(b"")
+    (folder / "frames.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (folder / "capture.json").write_text('{"screen_orientation": "Portrait"}', encoding="utf-8")
+
+
+def check_pass(check):
+    root = Path(tempfile.mkdtemp(prefix="frilens-map-"))
+    folder = root / "frilens-20990101-000000-map1"
+    write_pass(folder, [((0.3 * i, 1.4, 0.0), 0.0) for i in range(6)] + [((0.0, 1.4, 0.0), 180.0)])
+    p = read_pass(folder)
+    check("prechod: mená s priečinkom", p.names[0] == "frilens-20990101-000000-map1/00000.jpg")
+    check("prechod: stred v osiach COLMAP (y preklopené)", np.allclose(p.centers[1], [0.3, -1.4, 0.0]))
+    check("prechod: intrinziky a rozlíšenie", p.intrinsics == (1500.0, 1500.0, 960.0, 540.0)
+          and (p.width, p.height) == (1920, 1080))
+    check("prechod: relácia podľa mena logu", p.session == "frilens-20990101-000000")
+    pairs = pairs_from_poses(p.names, p.centers, p.forwards, k=2)
+    check("páry: susedia po 0,3 m", ("frilens-20990101-000000-map1/00001.jpg",
+                                     "frilens-20990101-000000-map1/00002.jpg") in pairs)
+    check("páry: nie s kamerou otočenou dozadu",
+          not any("00006.jpg" in a or "00006.jpg" in b for a, b in pairs))
+
+
+SELFTESTS = (check_math, check_pass)
 
 
 def selftest():
