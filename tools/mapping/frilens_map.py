@@ -464,6 +464,32 @@ def evaluate(centers, rotations, offset, vps, same_session):
     return out
 
 
+def pose_lag(times, centers, rotations, offset, vps, same_session, steps_ms=range(-200, 201, 10)):
+    """How far in time the logged ARCore pose sits from its image: (best dt in ms, median angle
+    error at it, at 0). ARCore rotations are slerped between snapshots and shifted by dt.
+
+    The first home pass came out at +40 ms (the pose one ARCore frame older than the image),
+    which cost 0.6° of the 2.5° median; 0 ms means the pose and the image match."""
+    from scipy.spatial.transform import Rotation, Slerp
+
+    found = [i for i, v in enumerate(vps) if v is not None]
+    if len(found) < 10 or len(times) < 3:
+        return None
+    vps_c = np.array([vps[i][0] for i in found])
+    turn, shift = np.eye(3), np.zeros(3)
+    if not same_session:
+        turn, shift, _ = ransac_yaw(np.asarray(centers)[found], vps_c)
+    order = np.argsort(times)
+    slerp = Slerp(np.asarray(times)[order], Rotation.from_matrix(np.array(rotations)[order]))
+    errors = {}
+    for dt in steps_ms:
+        shifted = slerp(np.clip(np.asarray(times)[found] + dt / 1000, times.min(), times.max())).as_matrix()
+        errors[dt] = float(np.median([rotation_angle(turn @ R @ offset, vps[i][1])
+                                      for R, i in zip(shifted, found)]))
+    best = min(errors, key=errors.get)
+    return best, errors[best], errors.get(0, float("nan"))
+
+
 def localize(map_work, folder):
     import pycolmap
 
@@ -502,10 +528,14 @@ def finish_localize(q, alignment, out, found):
     result = evaluate(q.centers, q.rotations, offset, vps, same_session=same)
     with open(out / "results.csv", "w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["name", "time_s", "inliers", "error_m", "error_deg"])
+        # The localised pose too (map session, COLMAP axes, world_from_camera row-major), so the
+        # errors can be taken apart afterwards without running hloc again.
+        writer.writerow(["name", "time_s", "inliers", "error_m", "error_deg", "cx", "cy", "cz"]
+                        + [f"r{a}{b}" for a in range(3) for b in range(3)])
         for i, name in enumerate(q.names):
             m, d = result["per_frame"].get(i, ("", ""))
-            writer.writerow([name, f"{q.times[i]:.3f}", inliers[i], m, d])
+            pose = [f"{v:.6f}" for v in (*vps[i][0], *vps[i][1].ravel())] if vps[i] is not None else [""] * 12
+            writer.writerow([name, f"{q.times[i]:.3f}", inliers[i], m, d] + pose)
 
     limits = LIMITS_SAME if same else LIMITS_OTHER
     share = result["located"] / result["total"]
@@ -525,6 +555,10 @@ def finish_localize(q, alignment, out, found):
              ("referencia", "póza ARCore v tej istej relácii" if same
               else "ARCore inej relácie po fite kurzu a posunu (4 stupne voľnosti)"),
              ("inlierov (medián, 90. percentil)", "{:.0f}, {:.0f}".format(*stats(inliers)))]
+    lag = pose_lag(q.times, q.centers, q.rotations, offset, vps, same)
+    if lag:
+        facts.append(("časový posun pózy voči obrazu (odhad)",
+                      f"{lag[0]:+d} ms: uhol {lag[1]:.2f}° namiesto {lag[2]:.2f}°"))
     write_report(out, f"Lokalizácia {q.folder.name} v mape {alignment['map_pass']}", checks, facts)
     return 0 if all(ok for *_, ok in checks) else 2
 
@@ -661,6 +695,13 @@ def check_evaluate(check):
     other = evaluate(other_centers, other_rotations, offset, vps, same_session=False)
     check("vyhodnotenie: iný deň, zvyšok po fite 0", other["error_m"][0] < 1e-6)
     check("vyhodnotenie: iný deň, uhol po fite 0", other["error_deg"][0] < 1e-4)
+
+    # A camera panning at 45°/s whose logged pose is 40 ms behind its image.
+    times = np.arange(0.0, 10.0, 0.2)
+    pan = lambda t: quat_to_matrix([0, math.sin(math.radians(45 * t) / 2), 0, math.cos(math.radians(45 * t) / 2)])
+    lagged = [(c, pan(t + 0.04)) for c, t in zip(centers[:1].repeat(len(times), 0), times)]
+    lag = pose_lag(times, centers[:1].repeat(len(times), 0), [pan(t) for t in times], offset, lagged, True)
+    check("posun pózy: nájde +40 ms", lag is not None and lag[0] == 40 and lag[1] < 0.05)
 
 
 SELFTESTS = (check_math, check_pass, check_evaluate)

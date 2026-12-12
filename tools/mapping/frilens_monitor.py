@@ -583,7 +583,7 @@ def main(argv=None):
     live = sub.add_parser("live", help="prijíma dáta z telefónu cez kábel")
     live.add_argument("--port", type=int, default=PORT)
     live.add_argument("--rrd", help="kam uložiť záznam (predvolene k logom)")
-    live.add_argument("--blur", type=float, default=50.0, help="prah ostrosti náhľadu")
+    live.add_argument("--blur", type=float, default=10.0, help="prah ostrosti náhľadu (480 px)")
     fake = sub.add_parser("demo", help="tvári sa ako telefón, na skúšku bez telefónu")
     fake.add_argument("--port", type=int, default=PORT)
     fake.add_argument("--seconds", type=float, default=40.0)
