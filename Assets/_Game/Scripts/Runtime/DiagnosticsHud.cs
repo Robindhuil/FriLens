@@ -28,6 +28,7 @@ namespace FriLens
         [SerializeField] TrackingContinuity m_Continuity;
         [SerializeField] FloorProbe m_FloorProbe;
         [SerializeField] AlignmentConfidence m_Confidence;
+        [SerializeField] MappingCapture m_Capture;
 
         [Tooltip("Everything the overlay button switches off, so you can see what is under it. "
             + "Floor and walls; the ceiling has its own switch.")]
@@ -88,6 +89,7 @@ namespace FriLens
                 m_View.CeilingToggled -= OnCeilingToggled;
                 m_View.TargetCycled -= OnTargetCycled;
                 m_View.RecordToggled -= OnRecordToggled;
+                m_View.MapToggled -= OnMapToggled;
                 m_View = null;
             }
 
@@ -123,9 +125,11 @@ namespace FriLens
             m_View.CeilingToggled += OnCeilingToggled;
             m_View.TargetCycled += OnTargetCycled;
             m_View.RecordToggled += OnRecordToggled;
+            m_View.MapToggled += OnMapToggled;
 
             m_View.SetCeilingVisible(m_CeilingWanted);
             m_View.SetRecording(m_Logger != null && m_Logger.IsRecording);
+            m_View.SetMapping(false, 0);
 
             // Od 0.3.2 compact nesie riadok zarovnania aj pätičku, takže je to režim na test.
             // Full zakrýva kameru a je na ladenie.
@@ -164,6 +168,7 @@ namespace FriLens
             UpdateTravel();
             UpdateDevice();
             UpdateLog();
+            UpdateMapping();
         }
 
         void UpdateMode()
@@ -507,6 +512,21 @@ namespace FriLens
                 return;
 
             m_View.SetRecording(m_Logger.SetRecording(!m_Logger.IsRecording));
+        }
+
+        void OnMapToggled()
+        {
+            if (m_Capture == null)
+                return;
+
+            m_Capture.SetCapturing(!m_Capture.IsCapturing);
+            UpdateMapping();
+        }
+
+        void UpdateMapping()
+        {
+            if (m_Capture != null)
+                m_View.SetMapping(m_Capture.IsCapturing, m_Capture.SavedCount);
         }
 
         /// <summary>

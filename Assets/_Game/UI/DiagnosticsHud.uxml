@@ -153,6 +153,8 @@
       <ui:Button name="btn-target" class="btn-step btn-wide" text="any" />
       <!-- Nahrávanie relácie ARCore do mp4, aby sa beh dal doma prehrať v telefóne. -->
       <ui:Button name="btn-rec" class="btn-step btn-wide" text="rec" />
+      <!-- Mapovací režim: snímky s pózou do telefónu pre mapu z obrazu (ADR 012). -->
+      <ui:Button name="btn-map" class="btn-step btn-wide" text="map" />
       <!-- Ceilings are off by default: drawn overhead they fill the screen and hide the camera
            image, which is the thing being judged. -->
       <ui:Button name="btn-ceiling" class="btn-step btn-wide" text="strop" />

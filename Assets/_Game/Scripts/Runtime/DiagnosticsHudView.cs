@@ -66,9 +66,13 @@ namespace FriLens
         Button m_Ceiling;
         Button m_Target;
         readonly Button m_Record;
+        readonly Button m_Map;
 
         /// <summary>Stlačené tlačidlo nahrávania relácie ARCore.</summary>
         public event Action RecordToggled;
+
+        /// <summary>Stlačené tlačidlo mapovacieho režimu.</summary>
+        public event Action MapToggled;
 
         public event Action Reanchor;
         public event Action Mark;
@@ -150,6 +154,9 @@ namespace FriLens
 
             m_Record = m_Root.Q<Button>("btn-rec");
             m_Record.clicked += () => RecordToggled?.Invoke();
+
+            m_Map = m_Root.Q<Button>("btn-map");
+            m_Map.clicked += () => MapToggled?.Invoke();
 
             m_Ceiling = m_Root.Q<Button>("btn-ceiling");
             m_Ceiling.clicked += () =>
@@ -361,6 +368,13 @@ namespace FriLens
         {
             m_Record.text = recording ? "REC" : "rec";
             m_Record.EnableInClassList("btn-step--on", recording);
+        }
+
+        /// <summary>Či beží mapovací prechod a koľko snímok je uložených.</summary>
+        public void SetMapping(bool mapping, int saved)
+        {
+            m_Map.text = mapping ? $"MAP {saved}" : "map";
+            m_Map.EnableInClassList("btn-step--on", mapping);
         }
 
         /// <summary>Shows the assumed height of the camera above the floor.</summary>

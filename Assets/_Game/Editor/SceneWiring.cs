@@ -113,10 +113,43 @@ namespace FriLens.EditorTools
                 Set(hud, "m_Confidence", confidence);
             }
 
+            // Mapovací režim (ADR 012): snímky s pózou do telefónu a živý obraz na notebook.
+            // Body ARCore potrebuje len monitor; manažér patrí na XR Origin, kde je ARAnchorManager.
+            var pointClouds = Object.FindAnyObjectByType<ARPointCloudManager>(FindObjectsInactive.Include);
+            if (pointClouds == null && anchors != null)
+            {
+                pointClouds = Undo.AddComponent<ARPointCloudManager>(anchors.gameObject);
+                report.AppendLine($"added ARPointCloudManager to {anchors.gameObject.name}");
+            }
+
+            var link = Object.FindAnyObjectByType<MonitorLink>(FindObjectsInactive.Include);
+            if (link == null)
+            {
+                link = Undo.AddComponent<MonitorLink>(travel.gameObject);
+                report.AppendLine($"added MonitorLink to {travel.gameObject.name}");
+            }
+            Set(link, "m_Camera", arCamera.transform);
+            Set(link, "m_CameraManager", arCamera);
+            Set(link, "m_PointClouds", pointClouds);
+
+            var capture = Object.FindAnyObjectByType<MappingCapture>(FindObjectsInactive.Include);
+            if (capture == null)
+            {
+                capture = Undo.AddComponent<MappingCapture>(travel.gameObject);
+                report.AppendLine($"added MappingCapture to {travel.gameObject.name}");
+            }
+            Set(capture, "m_CameraManager", arCamera);
+            Set(capture, "m_Camera", arCamera.transform);
+            Set(capture, "m_Logger", logger);
+            Set(capture, "m_Link", link);
+            Set(hud, "m_Capture", capture);
+
             report.AppendLine("wired: probe(camera, anchors, material, nav collider), "
                 + "hud.m_FloorProbe, logger.m_FloorProbe, logger.m_AnchoredRoot, "
                 + "hud.m_Overlays, hud.m_Ceiling, hud.m_Confidence, "
-                + "alignment(travel, continuity), confidence(alignment, travel)");
+                + "alignment(travel, continuity), confidence(alignment, travel), "
+                + "link(camera, camera manager, point clouds), "
+                + "capture(camera manager, camera, logger, link), hud.m_Capture");
 
             var scene = hud.gameObject.scene;
             EditorSceneManager.MarkSceneDirty(scene);
