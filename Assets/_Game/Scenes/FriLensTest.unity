@@ -280,6 +280,7 @@ MonoBehaviour:
   m_Continuity: {fileID: 288061790}
   m_FloorProbe: {fileID: 288061791}
   m_Confidence: {fileID: 288061792}
+  m_Capture: {fileID: 288061793}
   m_Overlays:
   - {fileID: 836722132}
   - {fileID: 1989597784}
@@ -360,6 +361,8 @@ GameObject:
   - component: {fileID: 288061790}
   - component: {fileID: 288061791}
   - component: {fileID: 288061792}
+  - component: {fileID: 288061794}
+  - component: {fileID: 288061793}
   m_Layer: 0
   m_Name: FriLens
   m_TagString: Untagged
@@ -425,6 +428,10 @@ MonoBehaviour:
   m_ObservationMaxAgeSeconds: 60
   m_MaxPositionSpreadMeters: 0.02
   m_MaxFitErrorFraction: 0.25
+  m_RequireSettle: 1
+  m_SettleMinSeconds: 2
+  m_SettleMinSweepDegrees: 15
+  m_Camera: {fileID: 0}
 --- !u!114 &288061786
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -445,6 +452,7 @@ MonoBehaviour:
   m_AnchoredRoot: {fileID: 288061789}
   m_Camera: {fileID: 2512387469332387801}
   m_SamplesPerSecond: 4
+  m_TraceSamplesPerSecond: 15
 --- !u!114 &288061787
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -541,6 +549,47 @@ MonoBehaviour:
   m_Travel: {fileID: 288061787}
   m_DistrustAfterMeters: 30
   m_DistrustAfterJumps: 1
+--- !u!114 &288061793
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 288061782}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 66ec220cf39ef374289d9f5d33ba3855, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FriLens.MappingCapture
+  m_CameraManager: {fileID: 2512387469332387780}
+  m_Camera: {fileID: 2512387469332387801}
+  m_Logger: {fileID: 288061786}
+  m_Link: {fileID: 288061794}
+  m_StepMeters: 0.3
+  m_StepDegrees: 10
+  m_MaxDegreesPerSecond: 60
+  m_MaxResolution: {x: 1920, y: 1080}
+  m_JpegQuality: 90
+  m_Transformation: 1
+--- !u!114 &288061794
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 288061782}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 36b8d5dbd98a5d647b6d8866966917e6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FriLens.MonitorLink
+  m_Camera: {fileID: 2512387469332387801}
+  m_CameraManager: {fileID: 2512387469332387780}
+  m_PointClouds: {fileID: 2512387470231460733}
+  m_PosesPerSecond: 10
+  m_PreviewsPerSecond: 2
+  m_PointsPerSecond: 1
+  m_MaxPoints: 3000
 --- !u!114 &331264287
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1571,6 +1620,7 @@ GameObject:
   - component: {fileID: 331264287}
   - component: {fileID: 2512387470231460731}
   - component: {fileID: 2512387470231460732}
+  - component: {fileID: 2512387470231460733}
   m_Layer: 0
   m_Name: XR Origin (AR Rig)
   m_TagString: Untagged
@@ -1608,6 +1658,22 @@ MonoBehaviour:
     m_PersistentCalls:
       m_Calls: []
   m_AnchorPrefab: {fileID: 0}
+--- !u!114 &2512387470231460733
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2512387470231460730}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7ab0e80cee9cc1d44928bfe488dd1e2d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.XR.ARFoundation::UnityEngine.XR.ARFoundation.ARPointCloudManager
+  <trackablesChanged>k__BackingField:
+    m_PersistentCalls:
+      m_Calls: []
+  m_PointCloudPrefab: {fileID: 0}
 --- !u!1 &2512387470665874425
 GameObject:
   m_ObjectHideFlags: 0
