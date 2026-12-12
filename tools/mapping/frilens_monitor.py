@@ -130,6 +130,154 @@ class Alerts:
         return []
 
 
+# --- drawing -----------------------------------------------------------------------
+
+TIMELINE = "telefon"
+# Not Rerun's default 9876: Blender's MCP add-on listens on 127.0.0.1:9876 on this notebook and
+# a client sent there talks to Blender instead of the viewer ("h2 protocol error").
+VIEWER_PORT = 9877
+BLUE, RED, WHITE, GREY = (80, 160, 255), (230, 60, 60), (255, 255, 255), (190, 190, 190)
+LOGS = os.path.join(os.path.expanduser("~"), "Documents", "Robin", "unity", "frilens", "logs")
+
+BLUEPRINT = rrb.Blueprint(
+    rrb.Horizontal(
+        rrb.Spatial3DView(origin="world", name="3D"),
+        rrb.Vertical(
+            rrb.Spatial2DView(origin="coverage", name="pokrytie"),
+            rrb.Spatial2DView(origin="camera", name="kamera"),
+            rrb.TextLogView(origin="alerts", name="varovania"),
+            rrb.TimeSeriesView(origin="stats", name="čísla"),
+        ),
+        column_shares=[3, 2],
+    ),
+)
+
+
+class Chunked:
+    """A growing list of points sent in entities of `size`; only the last one is re-sent."""
+
+    def __init__(self, path, strip, size=100):
+        self.path, self.strip, self.size = path, strip, size
+        self.points = []
+
+    def add(self, p, color):
+        self.points.append(p)
+        k = (len(self.points) - 1) // self.size
+        start = k * self.size
+        if self.strip:
+            chunk = self.points[max(0, start - 1):]  # overlap one point so the line is unbroken
+            rr.log(f"{self.path}/{k}", rr.LineStrips3D([chunk], colors=[color]))
+        else:
+            rr.log(f"{self.path}/{k}", rr.Points3D(self.points[start:], colors=[color], radii=0.03))
+
+
+class Scene:
+    """Everything that goes to Rerun, for one pass."""
+
+    def __init__(self, rrd_path=None, viewer=True):
+        rr.init("frilens_monitor")
+        sinks = []
+        if viewer:
+            # The venv is usually not activated, so rerun.exe is not on PATH; it sits next to python.
+            viewer_exe = shutil.which("rerun", path=os.path.dirname(sys.executable))
+            rr.spawn(port=VIEWER_PORT, connect=False, executable_path=viewer_exe)
+            sinks.append(rr.GrpcSink(f"rerun+http://127.0.0.1:{VIEWER_PORT}/proxy"))
+        if rrd_path:
+            sinks.append(rr.FileSink(str(rrd_path)))
+        rr.set_sinks(*sinks, default_blueprint=BLUEPRINT)
+        rr.log("world", rr.ViewCoordinates.LEFT_HAND_Y_UP, static=True)  # the same axes as Unity
+        rr.log("world/phone/camera", rr.Pinhole(fov_y=1.0, aspect_ratio=0.75,
+                                                camera_xyz=rr.ViewCoordinates.RUF,
+                                                image_plane_distance=0.3), static=True)
+        self.trajectory = Chunked("world/trajectory", strip=True)
+        self.snaps = Chunked("world/snaps", strip=False)
+        self.coverage = Coverage()
+        self.snap_count = 0
+        self.walked = 0.0
+        self.alerts = []
+        self._coverage_at = -1e9
+        self._last_p = None
+
+    def pose(self, t, p, q, tracking):
+        rr.set_time(TIMELINE, duration=t)
+        self.trajectory.add(p, BLUE if tracking == "Tracking" else RED)
+        if tracking == "Tracking" and self._last_p is not None:
+            step = math.dist(p, self._last_p)
+            if step < 1.0:  # a relocalisation jump is not walking
+                self.walked += step
+                rr.log("stats/draha_m", rr.Scalars(self.walked))
+        self._last_p = p
+        rr.log("world/phone", rr.Transform3D(translation=p, quaternion=rr.Quaternion(xyzw=q)))
+        if self.coverage.masks and t - self._coverage_at >= 1.0:
+            self._coverage_at = t
+            image, corner = self.coverage.image()
+            rr.log("coverage/grid", rr.Image(image))
+            rr.log("coverage/phone", rr.Points2D([self.coverage.pixel(p[0], p[2], corner)],
+                                                 radii=0.5, colors=[WHITE]))
+
+    def snap(self, t, p, q):
+        rr.set_time(TIMELINE, duration=t)
+        self.snaps.add(p, WHITE)
+        f = forward(q)
+        self.coverage.add_view(p[0], p[2], f[0], f[2])
+        self.snap_count += 1
+        rr.log("stats/snimky", rr.Scalars(self.snap_count))
+
+    def preview(self, t, jpeg):
+        """Shows the preview and returns its sharpness (variance of the Laplacian)."""
+        rr.set_time(TIMELINE, duration=t)
+        rr.log("camera/preview", rr.EncodedImage(contents=jpeg, media_type="image/jpeg"))
+        gray = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
+        sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var()) if gray is not None else 0.0
+        rr.log("stats/ostrost", rr.Scalars(sharpness))
+        return sharpness
+
+    def points(self, t, blob):
+        if len(blob) % 12:
+            self.alert(t, "WARN", f"body ARCore: {len(blob)} B nie je násobok 12, zahodené")
+            return
+        rr.set_time(TIMELINE, duration=t)
+        xyz = np.frombuffer(blob, dtype="<f4").reshape(-1, 3)
+        rr.log("world/points", rr.Points3D(xyz, radii=0.01, colors=[GREY]))
+
+    def alert(self, t, level, text):
+        rr.set_time(TIMELINE, duration=t)
+        rr.log("alerts", rr.TextLog(text, level=level))
+        self.alerts.append((level, text))
+        print(f"{t:8.1f} s  {level:<5}  {text}", flush=True)
+
+    def close(self):
+        rr.disconnect()
+
+
+# --- replay ------------------------------------------------------------------------
+
+
+def replay(path, scene):
+    """Draws an old session log: the trajectory, the jumps the app counted, its events."""
+    run = read_log(path)
+    jumps = {j["time_s"]: j for j in jump_events(run) if j["time_s"] is not None}
+    drawn = 0
+    for row in run.rows:
+        t, x, y, z = (row.get(k) for k in ("time_s", "cam_x", "cam_y", "cam_z"))
+        if None in (t, x, y, z):
+            continue
+        q = euler_to_quat(row.get("cam_yaw") or 0.0, row.get("cam_pitch") or 0.0,
+                          row.get("cam_roll") or 0.0)
+        reason = row.get("not_tracking_reason") or "None"
+        scene.pose(t, (x, y, z), q, "Tracking" if reason == "None" else reason)
+        drawn += 1
+        jump = jumps.get(t)
+        if jump:
+            vertical = jump["vertical_m"]
+            extra = f", zvisle {vertical:+.2f} m" if vertical is not None else ""
+            scene.alert(t, "WARN", f"skok {jump['size_m']:.2f} m{extra}")
+        label = row.get("event") or ""
+        if label:
+            scene.alert(t, "ERROR" if label.startswith("tracking-lost") else "INFO", label[:300])
+    return drawn
+
+
 # --- selftest ----------------------------------------------------------------------
 
 
@@ -204,7 +352,41 @@ def check_alerts(check):
     check("varovania: ostrý náhľad nič", a.sharpness(20.0, 500.0) == [])
 
 
-SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts)
+LOG_HEADER = ("time_s,mode,session_state,not_tracking_reason,cam_x,cam_y,cam_z,cam_yaw,cam_pitch,"
+              "cam_roll,walked_m,path_raw_m,from_origin_m,jumps,jumped_m,blind_s,losses,verified,"
+              "origin_anchored,overlay_anchored,probes,eye_m,since_align_s,spread_cm,spread_deg,"
+              "marker,event")
+
+
+def check_replay(check):
+    directory = tempfile.mkdtemp(prefix="frilens-monitor-")
+    path = os.path.join(directory, "frilens-20990101-000000.csv")
+    lines = [LOG_HEADER]
+    for i in range(20):
+        jumps, jumped = (1, 1.5) if i >= 10 else (0, 0.0)
+        x = 0.25 * i + (1.5 if i >= 10 else 0.0)
+        reason = "InsufficientFeatures" if i == 5 else "None"
+        event = {0: "frilens 9.9-test; device TestPhone; android 11",
+                 5: "tracking-lost InsufficientFeatures"}.get(i, "")
+        lines.append(f"{i * 0.25:.3f},Ar,SessionTracking,{reason},{x:.4f},1.4000,0.0000,90.00,0.00,"
+                     f"0.00,0.000,0.000,0.000,{jumps},{jumped:.3f},0.00,0,1,0,0,0,1.25,-1.00,0.00,"
+                     f"0.000,,{event}")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+    rrd = os.path.join(directory, "replay.rrd")
+    scene = Scene(rrd_path=rrd, viewer=False)
+    drawn = replay(path, scene)
+    scene.close()
+    check("replay: nakreslí všetkých 20 riadkov", drawn == 20)
+    check("replay: trasa má 20 bodov", len(scene.trajectory.points) == 20)
+    check("replay: skok z logu", any(text.startswith("skok 1.50 m") for _, text in scene.alerts))
+    check("replay: strata je ERROR",
+          ("ERROR", "tracking-lost InsufficientFeatures") in scene.alerts)
+    check("replay: zapíše .rrd", os.path.getsize(rrd) > 1000)
+
+
+SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_replay)
 
 
 def selftest():
@@ -234,9 +416,20 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(description="Živý monitor mapovania FriLens v Rerune.")
     parser.add_argument("--selftest", action="store_true", help="overí logiku bez telefónu a okna")
+    sub = parser.add_subparsers(dest="command")
+    play = sub.add_parser("replay", help="prehrá starý log FriLens")
+    play.add_argument("log")
+    play.add_argument("--rrd", help="kam uložiť záznam (predvolene vedľa logu)")
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
+    if args.command == "replay":
+        rrd = args.rrd or os.path.splitext(args.log)[0] + ".rrd"
+        scene = Scene(rrd_path=rrd)
+        drawn = replay(args.log, scene)
+        scene.close()
+        print(f"{drawn} riadkov, záznam {rrd}")
+        return 0
     parser.print_help()
     return 1
 
