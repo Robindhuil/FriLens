@@ -34,6 +34,36 @@ from frilens_eval import jump_events, read_log  # noqa: E402  (tools/frilens_eva
 from protocol import PORT, Reader, encode  # noqa: E402
 
 
+# --- orientation -------------------------------------------------------------------
+
+
+def quat_mul(a, b):
+    """Hamilton product of two (x, y, z, w) quaternions."""
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz)
+
+
+def euler_to_quat(yaw_deg, pitch_deg, roll_deg):
+    """Unity's Quaternion.Euler(pitch, yaw, roll): about Z, then X, then Y."""
+    def about(axis, degrees):
+        half = math.radians(degrees) / 2
+        v = [0.0, 0.0, 0.0]
+        v[axis] = math.sin(half)
+        return (v[0], v[1], v[2], math.cos(half))
+
+    return quat_mul(quat_mul(about(1, yaw_deg), about(0, pitch_deg)), about(2, roll_deg))
+
+
+def forward(q):
+    """Where the camera looks: q applied to Unity's +Z."""
+    x, y, z, w = q
+    return (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
+
+
 # --- selftest ----------------------------------------------------------------------
 
 
@@ -55,7 +85,19 @@ def check_protocol(check):
         check("protokol: záporná dĺžka odmietnutá", True)
 
 
-SELFTESTS = (check_protocol,)
+def close(a, b, tolerance=1e-6):
+    return all(abs(x - y) <= tolerance for x, y in zip(a, b))
+
+
+def check_orientation(check):
+    check("yaw 0° pozerá na +z", close(forward(euler_to_quat(0, 0, 0)), (0, 0, 1)))
+    check("yaw 90° pozerá na +x", close(forward(euler_to_quat(90, 0, 0)), (1, 0, 0)))
+    check("pitch 30° pozerá dolu", close(forward(euler_to_quat(0, 30, 0)), (0, -0.5, 0.8660254)))
+    check("yaw 90° a pitch 30°", close(forward(euler_to_quat(90, 30, 0)), (0.8660254, -0.5, 0)))
+    check("roll smer pohľadu nemení", close(forward(euler_to_quat(0, 0, 45)), (0, 0, 1)))
+
+
+SELFTESTS = (check_protocol, check_orientation)
 
 
 def selftest():
