@@ -1089,3 +1089,17 @@ Build `FriLens > Build Android 0.4.0-alpha` spúšťa Robin. Prvý beh doma:
 3. `pull-logs.ps1`, otvoriť `00000.jpg`: nesmie byť hore nohami ani zrkadlový. Inak zmeniť
    `m_Transformation` na `MappingCapture`.
 4. V `capture.json` skontrolovať rozlíšenie, vo `frames.csv` intrinziky (nenulové `fx`).
+
+## Výsledok (2026-12-12)
+
+- Úlohy 1 – 5 hotové, kompilácia bez chýb a varovaní, `FriLens/Verify Mapping Trigger` 6/6.
+- `FriLens/Wire Scene` pridal `ARPointCloudManager` na XR Origin a `MonitorLink`
+  s `MappingCapture` na objekt FriLens. Scéna pri tom uložila aj predvolené hodnoty polí z 0.3.2
+  (`m_RequireSettle`, `m_TraceSamplesPerSecond`, …), ktoré v nej doteraz chýbali.
+  `MarkerAlignment.m_Camera` je prázdne, ale kód má záložnú hodnotu `Camera.main`.
+- Skúška v editore proti `frilens_monitor.py live`: 174 póz za 35 s, žiadna rozbitá správa,
+  `rerun rrd verify` prešiel. Formát správ z C# teda sedí s Pythonom.
+- Postreh: bez pripojeného telefónu `adb reverse` pri štarte čaká na démon adb, takže monitor
+  prijme spojenie o pár sekúnd neskôr a hlási „kábel: 2 s bez dát“. S telefónom na kábli sa to
+  nedeje; ak bude prekážať, `adb reverse` pôjde do vlákna.
+- Na telefóne ostáva overiť orientáciu snímok (`m_Transformation`), intrinziky a rýchlosť zápisu.
