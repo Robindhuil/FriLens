@@ -1147,3 +1147,14 @@ py C:/Users/robob/.claude/plan.py move "Monitor mapovania v Rerune" --stav Hotov
   z `protocol.py`.
 - `frilens_map.py`: plán 3.
 - Orezávanie pokrytia stenami modelu: až pri príprave fakulty.
+
+## Odchýlky pri implementácii (2026-12-12)
+
+- `main()` na začiatku prepína `stdout` a `stderr` na UTF-8 ako `frilens_eval.py`. Výstup
+  presmerovaný do rúry inak padal na slovenských znakoch (cp1252).
+- Viewer beží na porte **9877**: predvolený 9876 má na `127.0.0.1` obsadený MCP doplnok Blendera,
+  takže klient sa rozprával s Blenderom a viewer nedostal nič (`h2 protocol error`).
+- `rr.spawn` dostáva cestu k `rerun.exe` vedľa Pythonu z prostredia, lebo v termináli nie je
+  prostredie aktivované a `rerun` na PATH nie je.
+- Overenie vieweru obrazom nebolo možné (Rerun nie je medzi aplikáciami pre snímky obrazovky).
+  Overené cez `rerun rrd verify` a obsah záznamov z `replay` aj `live` s `demo`.
