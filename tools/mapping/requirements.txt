@@ -1,0 +1,8 @@
+# Živý monitor mapovania. PyTorch a hloc inštaluje setup.ps1 zvlášť: PyTorch musí byť verzia
+# s CUDA z download.pytorch.org, nie tá z PyPI.
+#
+# Rerun je pripnutý na presnú verziu, lebo prehliadač a knižnica musia byť rovnaké a jeho
+# rozhranie sa medzi verziami mení.
+rerun-sdk==0.46.1
+numpy
+opencv-python

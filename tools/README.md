@@ -44,6 +44,17 @@ Výstup je markdown, takže sa dá vložiť rovno do `docs/`.
 | `--align-window S1-S2` | zarovnania len z časového okna, napr. jeden blok Testu E |
 | `--marker-tape M` | pásmom nameraná vzdialenosť M1–M2; doplní porovnanie `baseline` pre Test G |
 
+## `mapping/` — mapovanie interiéru
+
+Príprava notebooku na mapovanie telefónom a určovanie polohy z obrazu: živý monitor v Rerune
+a výpočet mapy cez hloc a COLMAP na grafickej karte. Jedným skriptom:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\mapping\setup.ps1
+```
+
+Podrobne v [`mapping/README.md`](mapping/README.md).
+
 ## `pull-logs.ps1` — logy z telefónu
 
 ```powershell
