@@ -34,7 +34,7 @@ namespace FriLens
 
         [SerializeField] float m_StepMeters = 0.30f;
         [SerializeField] float m_StepDegrees = 10f;
-        [SerializeField] float m_MaxDegreesPerSecond = 60f;
+        [SerializeField] float m_MaxDegreesPerSecond = 30f;
 
         [Tooltip("Najväčšie rozlíšenie obrazu z ARCore, ktoré sa vyberie. Väčšie spomaľuje zápis.")]
         [SerializeField] Vector2Int m_MaxResolution = new(1920, 1080);
@@ -60,6 +60,12 @@ namespace FriLens
         string m_Folder = "";
         int m_PassCount;
         int m_Busy;
+        XRCpuImage m_Pending;
+        bool m_HasPending;
+        int m_PendingFrame;
+        float m_PendingTime;
+        float m_PendingSpeed;
+        XRCameraIntrinsics m_PendingIntrinsics;
         int m_Saved;
         int m_Failed;
 
@@ -136,6 +142,13 @@ namespace FriLens
         void End()
         {
             IsCapturing = false;
+            if (m_HasPending)
+            {
+                m_Pending.Dispose();
+                m_HasPending = false;
+                Interlocked.Increment(ref m_Failed);
+                Interlocked.Exchange(ref m_Busy, 0);
+            }
             m_Jobs.CompleteAdding();
             if (!m_Worker.Join(5000))
                 Mark("map-writer still busy after 5 s");
@@ -154,11 +167,15 @@ namespace FriLens
             var rotation = m_Camera.rotation;
             var tracking = ARSession.state == ARSessionState.SessionTracking
                 && ARSession.notTrackingReason == NotTrackingReason.None;
+
+            if (m_HasPending && Time.frameCount > m_PendingFrame)
+                FinishPending(position, rotation, tracking);
+
             if (!m_Trigger.Due(now, position, rotation, tracking))
                 return;
 
-            // The previous snapshot is still converting: stay due and try on the next frame.
-            if (Interlocked.CompareExchange(ref m_Busy, 1, 0) != 0)
+            // The previous snapshot is still waiting or converting: stay due, try next frame.
+            if (m_HasPending || Interlocked.CompareExchange(ref m_Busy, 1, 0) != 0)
                 return;
             if (!m_CameraManager.TryAcquireLatestCpuImage(out var image))
             {
@@ -166,11 +183,35 @@ namespace FriLens
                 return;
             }
 
-            m_CameraManager.TryGetIntrinsics(out var k);
-            var index = SnapshotCount++;
+            // The camera transform read in LateUpdate comes from the input update that ran before
+            // ARCore's update this frame, so it is one ARCore frame older than this image (the
+            // first home pass: best match at +40 ms, 2.5° → 1.9°). The pose is therefore taken
+            // on the next frame, when the transform has caught up with the frame of this image.
+            m_CameraManager.TryGetIntrinsics(out m_PendingIntrinsics);
+            m_Pending = image;
+            m_HasPending = true;
+            m_PendingFrame = Time.frameCount;
+            m_PendingTime = now;
+            m_PendingSpeed = m_Trigger.DegreesPerSecond;
             m_Trigger.Taken(position, rotation);
-            var row = Row(index, now, position, rotation, k, image.width, image.height,
-                m_Trigger.DegreesPerSecond);
+        }
+
+        void FinishPending(Vector3 position, Quaternion rotation, bool tracking)
+        {
+            var image = m_Pending;
+            m_HasPending = false;
+            if (!tracking)
+            {
+                image.Dispose();
+                Interlocked.Increment(ref m_Failed);  // the pose of this frame is not to be trusted
+                Interlocked.Exchange(ref m_Busy, 0);
+                return;
+            }
+
+            var index = SnapshotCount++;
+            var now = m_PendingTime;
+            var row = Row(index, now, position, rotation, m_PendingIntrinsics, image.width, image.height,
+                m_PendingSpeed);
 
             var jobs = m_Jobs;
             image.ConvertAsync(new XRCpuImage.ConversionParams(image, TextureFormat.RGB24, m_Transformation),
@@ -229,10 +270,10 @@ namespace FriLens
 
         string SelectResolution()
         {
+            XRCameraConfiguration? best = null;
             try
             {
                 using var configurations = m_CameraManager.GetConfigurations(Allocator.Temp);
-                XRCameraConfiguration? best = null;
                 foreach (var candidate in configurations)
                 {
                     var r = candidate.resolution;
@@ -250,9 +291,11 @@ namespace FriLens
                 Mark($"map-camera-config {e.GetType().Name}: {e.Message}");
             }
 
-            var current = m_CameraManager.currentConfiguration;
-            return current.HasValue
-                ? $"{current.Value.resolution.x}x{current.Value.resolution.y}"
+            // currentConfiguration reads back null until ARCore applies the change on a later
+            // frame, so the requested one is what gets reported.
+            var chosen = best ?? m_CameraManager.currentConfiguration;
+            return chosen.HasValue
+                ? $"{chosen.Value.resolution.x}x{chosen.Value.resolution.y}"
                 : "unknown";
         }
 

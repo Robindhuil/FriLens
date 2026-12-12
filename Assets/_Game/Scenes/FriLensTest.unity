@@ -567,7 +567,7 @@ MonoBehaviour:
   m_Link: {fileID: 288061794}
   m_StepMeters: 0.3
   m_StepDegrees: 10
-  m_MaxDegreesPerSecond: 60
+  m_MaxDegreesPerSecond: 30
   m_MaxResolution: {x: 1920, y: 1080}
   m_JpegQuality: 90
   m_Transformation: 1

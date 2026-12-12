@@ -21,27 +21,34 @@ namespace FriLens.EditorTools
         public static void Verify()
         {
             var report = new StringBuilder();
-            report.AppendLine("MappingTrigger — 0.30 m, 10°, nothing above 60°/s");
+            report.AppendLine("MappingTrigger — 0.30 m, 10°, nothing above 30°/s, 0.5 s after tracking starts");
             var failures = 0;
+            Func<float, bool> always = _ => true;
 
-            // 3 m straight at 1 m/s: the first frame plus one per 0.30 m, give or take a frame.
-            failures += Check(report, "walk 3 m", Run(3f, t => (new Vector3(0, 1.4f, t), 0f), true),
-                10, 11);
-            // Turning on the spot at 20°/s for 3 s: the first plus one per 10°.
-            failures += Check(report, "turn 60° slowly", Run(3f, t => (Vector3.zero, 20f * t), true),
-                6, 7);
-            // 90°/s for 1 s, then still for 1 s: the first frame, nothing during the turn, one after.
-            var fast = Run(2f, t => (Vector3.zero, Mathf.Min(t, 1f) * 90f), true);
-            failures += Check(report, "fast turn, total", fast, 2, 2);
-            failures += Check(report, "fast turn, during it", CountBetween(fast, 0.05f, 1f), 0, 0);
+            // 3 m straight at 1 m/s: the first at 0.5 s (tracking settles), then one per step. At
+            // 30 fps a frame moves 3.3 cm, so 0.30 m is only passed on the tenth frame (0.33 m).
+            failures += Check(report, "walk 3 m", Run(3f, t => (new Vector3(0, 1.4f, t), 0f), always),
+                8, 9);
+            // Turning on the spot at 20°/s for 3 s: the first at 0.5 s, then one per 10°.
+            failures += Check(report, "turn 60° slowly", Run(3f, t => (Vector3.zero, 20f * t), always),
+                5, 6);
+            // 90°/s for 1 s, then still for 1 s: nothing during the turn, one after it.
+            var fast = Run(2f, t => (Vector3.zero, Mathf.Min(t, 1f) * 90f), always);
+            failures += Check(report, "fast turn, total", fast, 1, 1);
+            failures += Check(report, "fast turn, during it", CountBetween(fast, 0f, 1f), 0, 0);
             // No tracking, no snapshots.
             failures += Check(report, "walk without tracking",
-                Run(3f, t => (new Vector3(0, 1.4f, t), 0f), false), 0, 0);
+                Run(3f, t => (new Vector3(0, 1.4f, t), 0f), _ => false), 0, 0);
+            // Tracking comes back at 1 s: nothing before 1.5 s, the pose right after a restart is junk.
+            var restart = Run(3f, t => (new Vector3(0, 1.4f, t), 0f), t => t >= 1f);
+            failures += Check(report, "after tracking returns, nothing for 0.5 s",
+                CountBetween(restart, -1f, 1.49f), 0, 0);
+            failures += Check(report, "after tracking returns, then snapshots", restart, 5, 6);
             // Standing still with ARCore's jitter: only the first.
             var noise = new System.Random(3);
             failures += Check(report, "jitter while standing", Run(5f, t => (
                 new Vector3(Jitter(noise, 0.005f), 1.4f, Jitter(noise, 0.005f)), Jitter(noise, 0.2f)),
-                true), 1, 1);
+                always), 1, 1);
 
             report.AppendLine();
             report.AppendLine(failures == 0 ? "All checks passed." : $"{failures} CHECK(S) FAILED.");
@@ -52,7 +59,7 @@ namespace FriLens.EditorTools
         }
 
         /// <summary>Times of the snapshots taken for a motion given as position and yaw over time.</summary>
-        static float[] Run(float seconds, Func<float, (Vector3, float)> motion, bool tracking)
+        static float[] Run(float seconds, Func<float, (Vector3, float)> motion, Func<float, bool> tracking)
         {
             var trigger = new MappingTrigger();
             var taken = new System.Collections.Generic.List<float>();
@@ -62,7 +69,7 @@ namespace FriLens.EditorTools
                 var t = i / Fps;
                 var (position, yaw) = motion(t);
                 var rotation = Quaternion.Euler(0f, yaw, 0f);
-                if (!trigger.Due(t, position, rotation, tracking))
+                if (!trigger.Due(t, position, rotation, tracking(t)))
                     continue;
                 trigger.Taken(position, rotation);
                 taken.Add(t);

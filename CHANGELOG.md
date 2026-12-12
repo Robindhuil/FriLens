@@ -8,6 +8,26 @@ miesto, kde sa mení.
 Nový build: zdvihnúť `Version` aj `VersionCode`, dopísať riadok sem, spustiť
 `FriLens > Build Android <verzia>`.
 
+## [0.4.1-alpha] — nevydané
+
+Opravy mapovacieho režimu po prvom prechode doma
+([predbežné výsledky](docs/2026-12-12-predbezne-vysledky-mapovania.md)).
+
+### Fixed
+
+- **Póza snímky je z toho istého snímku ARCore ako obraz.** Transform kamery v `LateUpdate`
+  drží pózu z aktualizácie vstupu, ktorá prebehla pred aktualizáciou ARCore, takže bol o jeden
+  snímok kamery starší než obraz z `TryAcquireLatestCpuImage`. Lokalizácia druhého prechodu
+  to ukázala ako chybu uhla, ktorá rástla s otáčaním (najlepšia zhoda pri +40 ms: 2,52° → 1,88°).
+  Obraz sa teraz získa v jednom snímku a póza sa k nemu prečíta v nasledujúcom.
+- Prvá snímka po zapnutí `map` mala pózu (0, 0, 0): snímkuje sa až 0,5 s po obnovení sledovania.
+- `capture.json` uvádza vybrané rozlíšenie kamery namiesto `unknown`.
+
+### Changed
+
+- Snímka sa neurobí pri otáčaní nad **30 °/s** (bolo 60): väčšina snímok vznikala pri
+  30 – 60 °/s a boli rozmazané.
+
 ## [0.4.0-alpha] — nevydané
 
 Prvá verzia pre mapovanie interiéru telefónom

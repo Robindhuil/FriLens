@@ -15,11 +15,15 @@ namespace FriLens
     {
         public float StepMeters = 0.30f;
         public float StepDegrees = 10f;
-        public float MaxDegreesPerSecond = 60f;
+        // 30, not 60: in the first home pass most snapshots came at 30 – 60 °/s and were soft.
+        public float MaxDegreesPerSecond = 30f;
+        // The first frame after tracking (re)starts carried pose (0, 0, 0) in the first home pass.
+        public float SettleSeconds = 0.5f;
 
         bool m_HasPrevious;
         float m_PreviousTime;
         Quaternion m_PreviousRotation;
+        float m_TrackingSince = -1f;
 
         bool m_HasTaken;
         Vector3 m_TakenPosition;
@@ -37,7 +41,14 @@ namespace FriLens
             m_PreviousTime = time;
             m_PreviousRotation = rotation;
 
-            if (!tracking || DegreesPerSecond > MaxDegreesPerSecond)
+            if (!tracking)
+            {
+                m_TrackingSince = -1f;
+                return false;
+            }
+            if (m_TrackingSince < 0f)
+                m_TrackingSince = time;
+            if (time - m_TrackingSince < SettleSeconds || DegreesPerSecond > MaxDegreesPerSecond)
                 return false;
             if (!m_HasTaken)
                 return true;
@@ -57,6 +68,7 @@ namespace FriLens
         {
             m_HasPrevious = false;
             m_HasTaken = false;
+            m_TrackingSince = -1f;
             DegreesPerSecond = 0f;
         }
     }
