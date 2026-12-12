@@ -32,6 +32,7 @@ import rerun.blueprint as rrb
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # after tools/mapping
 from frilens_eval import jump_events, read_log  # noqa: E402  (tools/frilens_eval.py)
 from protocol import PORT, Reader, encode  # noqa: E402
+from view_coverage import COLORS, Coverage  # noqa: E402
 
 
 # --- orientation -------------------------------------------------------------------
@@ -97,7 +98,24 @@ def check_orientation(check):
     check("roll smer pohľadu nemení", close(forward(euler_to_quat(0, 0, 45)), (0, 0, 1)))
 
 
-SELFTESTS = (check_protocol, check_orientation)
+def check_coverage(check):
+    c = Coverage()
+    c.add_view(0.0, 0.0, 0.0, 1.0)  # at the origin, looking along +z
+    check("pokrytie: bunka 2 m pred kamerou", c.seen(0.1, 2.0) == 1)
+    check("pokrytie: bunka za kamerou nie", c.seen(0.1, -2.0) == 0)
+    check("pokrytie: bunka mimo zorného poľa nie", c.seen(3.0, 0.5) == 0)
+    check("pokrytie: bunka za dosahom nie", c.seen(0.1, 4.6) == 0)
+    c.add_view(0.0, 4.0, 0.0, -1.0)  # the same spot from the other side
+    check("pokrytie: z dvoch strán sú 2 smery", c.seen(0.1, 2.0) == 2)
+    c.add_view(-2.0, 2.0, 1.0, 0.0)  # and from the left
+    check("pokrytie: z troch strán sú 3 smery", c.seen(0.1, 2.0) == 3)
+    image, corner = c.image()
+    col, row = c.pixel(0.1, 2.1, corner)  # 2.0 would sit exactly on a cell edge
+    check("pokrytie: tá bunka je v obrázku zelená",
+          tuple(int(v) for v in image[int(row), int(col)]) == COLORS[3])
+
+
+SELFTESTS = (check_protocol, check_orientation, check_coverage)
 
 
 def selftest():
