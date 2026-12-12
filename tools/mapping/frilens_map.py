@@ -317,6 +317,236 @@ def smoke():
     return 0 if ok else 1
 
 
+# --- build -------------------------------------------------------------------------
+
+LIMITS_BUILD = {"registered": 0.90, "pieces": 1, "reprojection_px": 1.5, "minutes": 30.0}
+
+
+def build(folder, out=None):
+    started = time.time()
+    p = read_pass(folder)
+    work = Path(out) if out else p.folder.parent / f"{p.folder.name}-hloc"
+    print(f"{len(p.names)} snímok z {p.folder.name}, výstup {work}", flush=True)
+
+    model, pieces = run_sfm(p.folder.parent, p.names, work, p.intrinsics,
+                            pairs_from_poses(p.names, p.centers, p.forwards))
+    if model is None or model.num_reg_images() < 3:
+        print("CHYBA  z prechodu nevznikla mapa (menej než 3 zaradené snímky)")
+        return 1
+    return finish_build(p, work, model, pieces, started)
+
+
+def finish_build(p, work, model, pieces, started):
+    """Everything after SfM: alignment to ARCore, camera roll, report, plan and .rrd."""
+    index = {name: i for i, name in enumerate(p.names)}
+    images = [model.images[i] for i in model.reg_image_ids()]
+    rows = [index[image.name] for image in images]
+    sfm_centers = np.array([image.projection_center() for image in images])
+    s, R, t, residuals = align(sfm_centers, p.centers[rows])
+    image_rotations = [R @ image.cam_from_world().rotation.matrix().T for image in images]
+    offset = camera_offset([p.rotations[i] for i in rows], image_rotations)
+    roll = roll_degrees(offset)
+    tilt = rotation_angle(offset, np.array([[math.cos(math.radians(roll)), -math.sin(math.radians(roll)), 0],
+                                            [math.sin(math.radians(roll)), math.cos(math.radians(roll)), 0],
+                                            [0, 0, 1]]))
+    alignment = {
+        "map_pass": p.folder.name, "session": p.session, "images_root": str(p.folder.parent),
+        "scale": s, "rotation": R.tolist(), "translation": t.tolist(),
+        "camera_offset": offset.tolist(), "camera_roll_deg": roll, "camera_tilt_deg": tilt,
+    }
+    (work / "alignment.json").write_text(json.dumps(alignment, indent=2), encoding="utf-8")
+
+    registered = len(images) / len(p.names)
+    reprojection = model.compute_mean_reprojection_error()
+    minutes = (time.time() - started) / 60
+    median, p90 = stats(residuals)
+    near_quarter = abs(roll / 90 - round(roll / 90)) * 90
+    checks = [
+        ("snímok v mape", f"{len(images)}/{len(p.names)} ({registered:.0%})", "≥ 90 %",
+         registered >= LIMITS_BUILD["registered"]),
+        ("kusov mapy", str(pieces), "1", pieces == LIMITS_BUILD["pieces"]),
+        ("reprojekčná chyba", f"{reprojection:.2f} px", "< 1,5 px",
+         reprojection < LIMITS_BUILD["reprojection_px"]),
+        ("čas výpočtu", f"{minutes:.1f} min", "≤ 30 min", minutes <= LIMITS_BUILD["minutes"]),
+        ("otočenie obrazu voči kamere", f"{roll:.1f}° (mimo osi {tilt:.1f}°)", "násobok 90° ± 5°",
+         near_quarter <= 5 and tilt <= 5),
+    ]
+    facts = [
+        ("3D bodov", str(model.num_points3D())),
+        ("mierka mapy voči ARCore", f"{s:.4f}"),
+        ("odchýlka SfM od ARCore po nasadení", f"medián {median * 100:.1f} cm, "
+         f"90. percentil {p90 * 100:.1f} cm, max {residuals.max() * 100:.1f} cm"),
+        ("kamera", f"{p.width}×{p.height}, {p.info.get('device', '?')}, "
+         f"{p.info.get('camera_configuration', '?')}"),
+    ]
+    write_report(work, f"Mapa z {p.folder.name}", checks, facts)
+    draw_plan(work / "plan.png", p, {index[image.name] for image in images})
+    save_map(work / "map.rrd", model, s, R, t, sfm_centers)
+    return 0 if all(ok for *_, ok in checks) else 2
+
+
+def write_report(folder, title, checks, facts, extra=""):
+    lines = [f"# {title}", "", "| čo | hodnota | hranica | |", "|---|---|---|---|"]
+    lines += [f"| {name} | {value} | {limit} | {'áno' if ok else '**nie**'} |"
+              for name, value, limit, ok in checks]
+    lines += ["", "| ďalej | |", "|---|---|"] + [f"| {name} | {value} |" for name, value in facts]
+    text = "\n".join(lines) + "\n" + extra
+    (folder / "report.md").write_text(text, encoding="utf-8")
+    (folder / "report.json").write_text(json.dumps({
+        "title": title,
+        "checks": [{"name": n, "value": v, "limit": lim, "ok": ok} for n, v, lim, ok in checks],
+        "facts": dict(facts),
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(text)
+
+
+def draw_plan(path, p, registered, px_per_m=100, margin_m=0.5):
+    """Top view of the pass: green snapshots made it into the map, red ones did not."""
+    import cv2
+
+    xz = np.column_stack([p.centers[:, 0], p.centers[:, 2]])
+    low = xz.min(0) - margin_m
+    size = np.ceil((xz.max(0) + margin_m - low) * px_per_m).astype(int) + 1
+    image = np.full((size[1], size[0], 3), 255, np.uint8)
+    pixels = [(int((x - low[0]) * px_per_m), int(size[1] - 1 - (z - low[1]) * px_per_m)) for x, z in xz]
+    cv2.polylines(image, [np.array(pixels, np.int32)], False, (200, 200, 200), 1)
+    for i, pixel in enumerate(pixels):
+        cv2.circle(image, pixel, 3, (60, 170, 80) if i in registered else (47, 50, 220), -1)
+    cv2.imwrite(str(path), image)
+
+
+def save_map(path, model, s, R, t, centers):
+    """The point cloud and the cameras in Unity's axes, the same as the monitor shows."""
+    import rerun as rr
+
+    xyz = np.array([point.xyz for point in model.points3D.values()])
+    colors = np.array([point.color for point in model.points3D.values()], np.uint8)
+    rr.init("frilens_map")
+    rr.set_sinks(rr.FileSink(str(path)))
+    rr.log("world", rr.ViewCoordinates.LEFT_HAND_Y_UP, static=True)
+    rr.log("world/points", rr.Points3D((s * xyz @ R.T + t) @ S, colors=colors, radii=0.01), static=True)
+    rr.log("world/cameras", rr.Points3D((s * centers @ R.T + t) @ S, colors=[(255, 255, 255)], radii=0.03),
+           static=True)
+    rr.disconnect()
+
+
+# --- localize ----------------------------------------------------------------------
+
+LIMITS_SAME = {"located": 0.90, "median_m": 0.10, "median_deg": 1.0, "p90_m": 0.25, "p90_deg": 3.0}
+LIMITS_OTHER = {"located": 0.70, "median_m": 0.15, "median_deg": 1.5}
+MIN_INLIERS = 50
+
+
+def evaluate(centers, rotations, offset, vps, same_session):
+    """Errors of the localised frames against ARCore of their own pass.
+
+    centers/rotations: ARCore of the query pass (COLMAP axes). vps: per frame None, or
+    (centre, world_from_camera) already in the map session's coordinates. In another session
+    ARCore has its own origin and heading, so a turn about the vertical and a shift are fitted
+    first (robustly) and only what is left counts."""
+    found = [i for i, v in enumerate(vps) if v is not None]
+    out = {"located": len(found), "total": len(vps), "error_m": (float("nan"),) * 2,
+           "error_deg": (float("nan"),) * 2, "per_frame": {}}
+    if not found:
+        return out
+    vps_c = np.array([vps[i][0] for i in found])
+    ref_c = np.array([centers[i] for i in found])
+    turn, shift = np.eye(3), np.zeros(3)
+    if not same_session:
+        if len(found) < 2:
+            return out
+        turn, shift, _ = ransac_yaw(ref_c, vps_c)
+    errors_m = np.linalg.norm(ref_c @ turn.T + shift - vps_c, axis=1)
+    errors_deg = np.array([rotation_angle(turn @ rotations[i] @ offset, vps[i][1]) for i in found])
+    out["error_m"] = stats(errors_m)
+    out["error_deg"] = stats(errors_deg)
+    out["per_frame"] = {i: (float(m), float(d)) for i, m, d in zip(found, errors_m, errors_deg)}
+    return out
+
+
+def localize(map_work, folder):
+    import pycolmap
+
+    map_work = Path(map_work)
+    alignment = json.loads((map_work / "alignment.json").read_text(encoding="utf-8"))
+    model = pycolmap.Reconstruction(map_work / "sfm")
+    q = read_pass(folder)
+    out = map_work / f"localize-{q.folder.name}"
+    camera = next(iter(model.cameras.values()))
+    if (camera.width, camera.height) != (q.width, q.height):
+        camera = pycolmap.Camera(model="PINHOLE", width=q.width, height=q.height,
+                                 params=np.array(q.intrinsics))
+
+    found = locate(model, map_work, q.folder.parent, q.names, camera, out)
+    return finish_localize(q, alignment, out, found)
+
+
+def finish_localize(q, alignment, out, found):
+    """Everything after PnP: errors against ARCore, results.csv and the report."""
+    out.mkdir(parents=True, exist_ok=True)
+    s = alignment["scale"]
+    R = np.array(alignment["rotation"])
+    t = np.array(alignment["translation"])
+    offset = np.array(alignment["camera_offset"])
+    vps, inliers = [], []
+    for name in q.names:
+        pose, count = found[name]
+        inliers.append(count)
+        if pose is None or count < MIN_INLIERS:
+            vps.append(None)
+            continue
+        world_from_cam = pose.inverse()
+        vps.append((s * R @ world_from_cam.translation + t, R @ world_from_cam.rotation.matrix()))
+
+    same = q.session == alignment["session"]
+    result = evaluate(q.centers, q.rotations, offset, vps, same_session=same)
+    with open(out / "results.csv", "w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["name", "time_s", "inliers", "error_m", "error_deg"])
+        for i, name in enumerate(q.names):
+            m, d = result["per_frame"].get(i, ("", ""))
+            writer.writerow([name, f"{q.times[i]:.3f}", inliers[i], m, d])
+
+    limits = LIMITS_SAME if same else LIMITS_OTHER
+    share = result["located"] / result["total"]
+    (m_med, m_p90), (d_med, d_p90) = result["error_m"], result["error_deg"]
+    checks = [("lokalizovaných", f"{result['located']}/{result['total']} ({share:.0%})",
+               f"≥ {limits['located']:.0%}", share >= limits["located"]),
+              ("medián chyby" if same else "medián zvyšku po fite",
+               f"{m_med * 100:.1f} cm, {d_med:.2f}°",
+               f"≤ {limits['median_m'] * 100:.0f} cm a {limits['median_deg']}°",
+               m_med <= limits["median_m"] and d_med <= limits["median_deg"])]
+    if same:
+        checks.append(("90. percentil chyby", f"{m_p90 * 100:.1f} cm, {d_p90:.2f}°",
+                       f"≤ {limits['p90_m'] * 100:.0f} cm a {limits['p90_deg']}°",
+                       m_p90 <= limits["p90_m"] and d_p90 <= limits["p90_deg"]))
+    checks += covered_camera_checks(q, vps)
+    facts = [("mapa", alignment["map_pass"]),
+             ("referencia", "póza ARCore v tej istej relácii" if same
+              else "ARCore inej relácie po fite kurzu a posunu (4 stupne voľnosti)"),
+             ("inlierov (medián, 90. percentil)", "{:.0f}, {:.0f}".format(*stats(inliers)))]
+    write_report(out, f"Lokalizácia {q.folder.name} v mape {alignment['map_pass']}", checks, facts)
+    return 0 if all(ok for *_, ok in checks) else 2
+
+
+def covered_camera_checks(q, vps):
+    """After every recovered tracking loss in the pass, one of the first three snapshots
+    has to be localised: the case where ARCore on its own jumped by 13 – 36 m."""
+    log = q.folder.parent / f"{q.session}.csv"
+    if not log.exists():
+        return []
+    checks = []
+    for episode in loss_episodes(read_log(str(log))):
+        end = episode.get("end_s")
+        if end is None or end < q.times.min() or end > q.times.max():
+            continue
+        after = [i for i in np.argsort(q.times) if q.times[i] > end][:3]
+        ok = any(vps[i] is not None for i in after)
+        checks.append((f"po zakrytí kamery v {end:.0f}. s", "lokalizovaná" if ok else "nie",
+                       "do 3. snímky po odkrytí", ok))
+    return checks
+
+
 # --- selftest ----------------------------------------------------------------------
 
 
@@ -412,7 +642,28 @@ def check_pass(check):
           not any("00006.jpg" in a or "00006.jpg" in b for a, b in pairs))
 
 
-SELFTESTS = (check_math, check_pass)
+def check_evaluate(check):
+    rng = np.random.default_rng(5)
+    n = 20
+    centers = rng.uniform(-3, 3, size=(n, 3))
+    rotations = [rotation(rng) for _ in range(n)]
+    offset = np.eye(3)
+    # The same session: the map equals ARCore, localisation is off by 4 cm, two frames failed.
+    vps = [(c + [0.04, 0, 0], r) if i >= 2 else None for i, (c, r) in enumerate(zip(centers, rotations))]
+    same = evaluate(centers, rotations, offset, vps, same_session=True)
+    check("vyhodnotenie: úspešnosť 18/20", same["located"] == 18)
+    check("vyhodnotenie: medián chyby 4 cm", abs(same["error_m"][0] - 0.04) < 1e-9)
+    # Another day: ARCore of that session is turned 30° and moved, which the fit has to undo.
+    yaw = math.radians(30)
+    Ry = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]])
+    other_centers = (centers - [1, 0, 2]) @ Ry  # inverse of Ry · x + (1, 0, 2)
+    other_rotations = [Ry.T @ r for r in rotations]
+    other = evaluate(other_centers, other_rotations, offset, vps, same_session=False)
+    check("vyhodnotenie: iný deň, zvyšok po fite 0", other["error_m"][0] < 1e-6)
+    check("vyhodnotenie: iný deň, uhol po fite 0", other["error_deg"][0] < 1e-4)
+
+
+SELFTESTS = (check_math, check_pass, check_evaluate)
 
 
 def selftest():
@@ -443,11 +694,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Mapa z mapovacieho prechodu FriLens a lokalizácia v nej.")
     parser.add_argument("--selftest", action="store_true", help="overí matematiku bez hloc")
     parser.add_argument("--smoke", action="store_true", help="pustí hloc na vzorke sacre_coeur")
+    sub = parser.add_subparsers(dest="command")
+    make = sub.add_parser("build", help="mapa z mapovacieho prechodu")
+    make.add_argument("folder", help="priečinok frilens-…-mapN stiahnutý z telefónu")
+    make.add_argument("--out", help="výstup (predvolene <priečinok>-hloc vedľa neho)")
+    find = sub.add_parser("localize", help="nájde snímky iného prechodu v mape")
+    find.add_argument("map", help="výstup build (…-hloc)")
+    find.add_argument("folder", help="priečinok frilens-…-mapN s prechodom na lokalizáciu")
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
     if args.smoke:
         return smoke()
+    if args.command == "build":
+        return build(args.folder, args.out)
+    if args.command == "localize":
+        return localize(args.map, args.folder)
     parser.print_help()
     return 1
 
