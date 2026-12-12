@@ -123,3 +123,7 @@ InitTestScene*.unity*
 
 # Python nástroje v tools/: monitor importuje frilens_eval.py, takže vzniká cache.
 __pycache__/
+
+# Unity sem ukladá obnovené scény po páde editora. Necháva sa lokálne, do repa nepatrí.
+/[Aa]ssets/_Recovery/
+/[Aa]ssets/_Recovery.meta
