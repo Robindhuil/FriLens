@@ -278,6 +278,146 @@ def replay(path, scene):
     return drawn
 
 
+# --- live --------------------------------------------------------------------------
+
+
+def find_adb():
+    """The adb that came with Unity, the one pull-logs.ps1 uses; else whatever is on PATH."""
+    pattern = (r"C:\Program Files\Unity\Hub\Editor\*\Editor\Data\PlaybackEngines"
+               r"\AndroidPlayer\SDK\platform-tools\adb.exe")
+    found = sorted(glob.glob(pattern), reverse=True)
+    return found[0] if found else shutil.which("adb")
+
+
+def adb_reverse(adb, port):
+    try:
+        done = subprocess.run([adb, "reverse", f"tcp:{port}", f"tcp:{port}"],
+                              capture_output=True, timeout=5)
+        return done.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def listen(port):
+    server = socket.create_server(("127.0.0.1", port))
+    server.settimeout(1.0)
+    return server
+
+
+def dispatch(scene, alerts, header, blob, counts):
+    """One message from the phone. Returns its time, so warnings can be placed on the timeline."""
+    kind = header.get("t")
+    t = float(header.get("time", 0.0))
+    counts[kind] = counts.get(kind, 0) + 1
+    found = []
+    if kind == "pose":
+        p, q = tuple(header["p"]), tuple(header["q"])
+        tracking = header.get("tr", "?")
+        scene.pose(t, p, q, tracking)
+        found = alerts.pose(t, p, tracking, header.get("why", ""), float(header.get("ang", 0.0)))
+    elif kind == "snap":
+        scene.snap(t, tuple(header["p"]), tuple(header["q"]))
+    elif kind == "img":
+        found = alerts.sharpness(t, scene.preview(t, blob))
+    elif kind == "points":
+        scene.points(t, blob)
+    # anything else: a newer phone may send more than this monitor knows; ignore it
+    for level, text in found:
+        scene.alert(t, level, text)
+    return t
+
+
+def receive(connection, scene, alerts, counts):
+    """One phone connection, until it closes or the stream breaks."""
+    connection.settimeout(0.5)
+    reader = Reader()
+    heard = time.monotonic()
+    phone_t = 0.0
+    while True:
+        try:
+            data = connection.recv(1 << 16)
+        except socket.timeout:
+            for level, text in alerts.silence(time.monotonic() - heard):
+                scene.alert(phone_t, level, text)
+            continue
+        except OSError:
+            break
+        if not data:
+            break
+        heard = time.monotonic()
+        for level, text in alerts.silence(0.0):
+            scene.alert(phone_t, level, text)
+        try:
+            for header, blob in reader.feed(data):
+                phone_t = dispatch(scene, alerts, header, blob, counts)
+        except (ValueError, KeyError, TypeError) as error:
+            scene.alert(phone_t, "ERROR", f"rozbitá správa, spojenie sa zahodí: {error!r}")
+            break
+    return phone_t
+
+
+def serve(scene, server, alerts, adb=None, once=False, counts=None):
+    """Takes the phone again after every disconnect; keeps adb reverse alive meanwhile."""
+    counts = {} if counts is None else counts
+    port = server.getsockname()[1]
+    reversed_ok = None
+    reversed_at = -1e9
+    while True:
+        if adb and time.monotonic() - reversed_at >= 3.0:
+            reversed_at = time.monotonic()
+            ok = adb_reverse(adb, port)
+            if ok != reversed_ok:
+                print("adb reverse nastavené, čakám na FriLens" if ok else
+                      "telefón cez adb nevidno: kábel, USB ladenie, potvrdenie na telefóne?",
+                      flush=True)
+                reversed_ok = ok
+        try:
+            connection, _ = server.accept()
+        except socket.timeout:
+            continue
+        print("telefón pripojený", flush=True)
+        with connection:
+            phone_t = receive(connection, scene, alerts, counts)
+        scene.alert(phone_t, "WARN", "spojenie s telefónom skončilo")
+        if once:
+            return counts
+
+
+def demo(port, seconds=40.0, realtime=True):
+    """Pretends to be a phone: a loop around a 4 m room, one jump, one loss."""
+    rng = np.random.default_rng(7)
+    step = 0.1
+    last_snap = None
+    ticks = int(round(seconds / step))
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        for tick in range(ticks):
+            t = round(tick * step, 3)
+            angle = t / 8.0
+            p = [2.0 * math.sin(angle), 1.4, 2.0 * math.cos(angle)]
+            if t >= 15.0:
+                p[0] += 0.8  # a relocalisation jump
+            q = euler_to_quat(math.degrees(angle), 10.0, 0.0)  # outwards and a bit down
+            lost = 25.0 <= t < 27.0
+            sock.sendall(encode({"t": "pose", "time": t, "p": p, "q": q,
+                                 "tr": "Limited" if lost else "Tracking",
+                                 "why": "InsufficientFeatures" if lost else "None",
+                                 "ang": math.degrees(1 / 8.0)}))
+            if (last_snap is None or math.dist(p, last_snap[0]) >= 0.3
+                    or abs(angle - last_snap[1]) >= math.radians(10)):
+                sock.sendall(encode({"t": "snap", "time": t, "p": p, "q": q}))
+                last_snap = (p, angle)
+            if tick % 5 == 0:
+                noise = rng.integers(0, 255, (240, 320), dtype=np.uint8)
+                _, jpeg = cv2.imencode(".jpg", noise)
+                sock.sendall(encode({"t": "img", "time": t}, jpeg.tobytes()))
+            if tick % 10 == 0:
+                cloud = (np.array(p, np.float32) + rng.normal(0, 1.5, (60, 3))).astype("<f4")
+                sock.sendall(encode({"t": "points", "time": t}, cloud.tobytes()))
+            if realtime:
+                time.sleep(step)
+    return ticks
+
+
 # --- selftest ----------------------------------------------------------------------
 
 
@@ -386,7 +526,27 @@ def check_replay(check):
     check("replay: zapíše .rrd", os.path.getsize(rrd) > 1000)
 
 
-SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_replay)
+def check_live(check):
+    directory = tempfile.mkdtemp(prefix="frilens-monitor-")
+    scene = Scene(rrd_path=os.path.join(directory, "live.rrd"), viewer=False)
+    server = listen(0)  # any free port
+    counts = {}
+    worker = threading.Thread(target=serve, args=(scene, server, Alerts()),
+                              kwargs={"once": True, "counts": counts}, daemon=True)
+    worker.start()
+    sent = demo(server.getsockname()[1], seconds=3.0, realtime=False)
+    worker.join(timeout=20)
+    scene.close()
+    server.close()
+    check("živé: server skončí po odpojení", not worker.is_alive())
+    check("živé: prišlo všetkých 30 póz", sent == 30 and counts.get("pose") == 30)
+    check("živé: 6 náhľadov a 3 várky bodov", counts.get("img") == 6 and counts.get("points") == 3)
+    check("živé: prišli snímky", counts.get("snap", 0) >= 2)
+    check("živé: pokrytie má bunky", len(scene.coverage.masks) > 0)
+
+
+SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_replay,
+             check_live)
 
 
 def selftest():
@@ -420,6 +580,13 @@ def main(argv=None):
     play = sub.add_parser("replay", help="prehrá starý log FriLens")
     play.add_argument("log")
     play.add_argument("--rrd", help="kam uložiť záznam (predvolene vedľa logu)")
+    live = sub.add_parser("live", help="prijíma dáta z telefónu cez kábel")
+    live.add_argument("--port", type=int, default=PORT)
+    live.add_argument("--rrd", help="kam uložiť záznam (predvolene k logom)")
+    live.add_argument("--blur", type=float, default=50.0, help="prah ostrosti náhľadu")
+    fake = sub.add_parser("demo", help="tvári sa ako telefón, na skúšku bez telefónu")
+    fake.add_argument("--port", type=int, default=PORT)
+    fake.add_argument("--seconds", type=float, default=40.0)
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
@@ -429,6 +596,26 @@ def main(argv=None):
         drawn = replay(args.log, scene)
         scene.close()
         print(f"{drawn} riadkov, záznam {rrd}")
+        return 0
+    if args.command == "demo":
+        print(f"odoslaných {demo(args.port, args.seconds)} póz")
+        return 0
+    if args.command == "live":
+        adb = find_adb()
+        if not adb:
+            print("adb sa nenašiel; v Unity Hube treba modul Android Build Support",
+                  file=sys.stderr)
+            return 1
+        rrd = args.rrd or os.path.join(LOGS, time.strftime("monitor-%Y%m%d-%H%M%S.rrd"))
+        os.makedirs(os.path.dirname(os.path.abspath(rrd)), exist_ok=True)
+        scene = Scene(rrd_path=rrd)
+        try:
+            serve(scene, listen(args.port), Alerts(blur=args.blur), adb=adb)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            scene.close()
+            print(f"záznam {rrd}")
         return 0
     parser.print_help()
     return 1
