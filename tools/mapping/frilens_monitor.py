@@ -65,6 +65,71 @@ def forward(q):
     return (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
 
 
+# --- warnings ----------------------------------------------------------------------
+
+
+class Alerts:
+    """Turns the stream into warnings. Pure: times come in, (level, text) pairs go out."""
+
+    def __init__(self, jump_m=0.3, jump_dt_s=0.25, spin_dps=60.0, spin_s=1.0,
+                 blur=50.0, blur_every_s=3.0, silence_s=2.0):
+        self.jump_m, self.jump_dt_s = jump_m, jump_dt_s
+        self.spin_dps, self.spin_s = spin_dps, spin_s
+        self.blur, self.blur_every_s = blur, blur_every_s
+        self.silence_s = silence_s
+        self._last = None        # (time, position) of the previous pose
+        self._tracking = None    # None until the first pose
+        self._lost_at = None
+        self._spin_since = None
+        self._spin_warned = False
+        self._blur_at = -1e9
+        self._silent = False
+
+    def pose(self, t, p, tracking, reason="", ang_dps=0.0):
+        out = []
+        ok = tracking == "Tracking"
+        if self._tracking is True and not ok:
+            out.append(("ERROR", f"strata sledovania ({reason or tracking})"))
+            self._lost_at = t
+        elif self._tracking is False and ok:
+            gone = f" po {t - self._lost_at:.1f} s" if self._lost_at is not None else ""
+            out.append(("INFO", f"sledovanie beží{gone}"))
+        self._tracking = ok
+
+        if ok and self._last is not None:
+            dt = t - self._last[0]
+            moved = math.dist(p, self._last[1])
+            if 0 < dt <= self.jump_dt_s and moved > self.jump_m:
+                out.append(("WARN", f"skok {moved:.2f} m za {dt:.2f} s"))
+        self._last = (t, p)
+
+        if ang_dps > self.spin_dps:
+            if self._spin_since is None:
+                self._spin_since = t
+            if not self._spin_warned and t - self._spin_since >= self.spin_s:
+                out.append(("WARN", f"rýchle otáčanie {ang_dps:.0f}°/s, snímky sa odkladajú"))
+                self._spin_warned = True
+        else:
+            self._spin_since = None
+            self._spin_warned = False
+        return out
+
+    def sharpness(self, t, value):
+        if value < self.blur and t - self._blur_at >= self.blur_every_s:
+            self._blur_at = t
+            return [("WARN", f"rozmazané, ostrosť {value:.0f} pod prahom {self.blur:.0f}")]
+        return []
+
+    def silence(self, seconds):
+        if seconds >= self.silence_s and not self._silent:
+            self._silent = True
+            return [("WARN", f"kábel: {seconds:.0f} s bez dát")]
+        if seconds < self.silence_s and self._silent:
+            self._silent = False
+            return [("INFO", "dáta znova tečú")]
+        return []
+
+
 # --- selftest ----------------------------------------------------------------------
 
 
@@ -115,7 +180,31 @@ def check_coverage(check):
           tuple(int(v) for v in image[int(row), int(col)]) == COLORS[3])
 
 
-SELFTESTS = (check_protocol, check_orientation, check_coverage)
+def levels(found):
+    return [level for level, _ in found]
+
+
+def check_alerts(check):
+    a = Alerts()
+    check("varovania: prvá póza nič", a.pose(0.0, (0, 0, 0), "Tracking") == [])
+    check("varovania: 0,2 m za 0,1 s nie je skok", a.pose(0.1, (0.2, 0, 0), "Tracking") == [])
+    check("varovania: 0,5 m za 0,1 s je skok", levels(a.pose(0.2, (0.7, 0, 0), "Tracking")) == ["WARN"])
+    check("varovania: 1 m po 2 s pauze nie je skok", a.pose(2.2, (1.7, 0, 0), "Tracking") == [])
+    check("varovania: strata sledovania",
+          levels(a.pose(2.3, (1.7, 0, 0), "Limited", "InsufficientFeatures")) == ["ERROR"])
+    check("varovania: počas straty nič nové", a.pose(2.4, (1.7, 0, 0), "Limited") == [])
+    check("varovania: obnova", levels(a.pose(4.4, (1.7, 0, 0), "Tracking")) == ["INFO"])
+    spin = [a.pose(5.0 + i * 0.1, (1.7, 0, 0), "Tracking", ang_dps=70.0) for i in range(15)]
+    check("varovania: rýchle otáčanie hlási raz", sum(len(s) for s in spin) == 1)
+    check("varovania: ticho 2,5 s", levels(a.silence(2.5)) == ["WARN"])
+    check("varovania: ticho sa neopakuje", a.silence(3.0) == [])
+    check("varovania: dáta znova tečú", levels(a.silence(0.0)) == ["INFO"])
+    check("varovania: rozmazanie raz za 3 s",
+          levels(a.sharpness(10.0, 5.0)) == ["WARN"] and a.sharpness(11.0, 5.0) == [])
+    check("varovania: ostrý náhľad nič", a.sharpness(20.0, 500.0) == [])
+
+
+SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts)
 
 
 def selftest():
