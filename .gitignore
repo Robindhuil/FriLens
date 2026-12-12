@@ -120,3 +120,6 @@ InitTestScene*.unity*
 # com.unity.test-framework.performance si sem píše výsledky behov.
 /[Aa]ssets/[Rr]esources/PerformanceTestRun*.json
 /[Aa]ssets/[Rr]esources/PerformanceTestRun*.json.meta
+
+# Python nástroje v tools/: monitor importuje frilens_eval.py, takže vzniká cache.
+__pycache__/
