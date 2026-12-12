@@ -1,11 +1,17 @@
 # ADR 011 — Výmena testovacieho telefónu
 
-**Verzia:** 0.3.2-alpha · **Dátum:** 2026-12-12 · **Stav:** prijaté (poradie a overenie),
-otvorené (ktorý telefón)
+**Verzia:** 0.4.0-alpha · **Dátum:** 2026-12-12 · **Stav:** prijaté; telefón vybraný,
+overenie dvoma testami nižšie ešte čaká
 
 > **Doplnené 2026-12-12:** Xiaomi 11T Pro ARCore nemá (overené na telefóne).
 > Prvá možnosť nižšie tým odpadá; ďalej sa ide podľa záloh. Domáci test sa robí až na telefóne
 > s ARCore ([návrh testu](../2026-12-12-navrh-domaceho-testu-mapovania.md)).
+>
+> **Vybrané 2026-12-12: Xiaomi Redmi Note 15 Pro, 256 GB.** Je na Googlovom zozname
+> podporovaných zariadení ARCore, takže na rozdiel od 11T Pro nejde o necertifikovaný telefón.
+> Ostáva ho prijať tými istými dvoma testami ako ktorýkoľvek iný (8 m úsek proti pásmu,
+> zarovnanie z dvoch značiek). Pri prvom spustení zapísať presné označenie modelu z logu
+> (`device …` v prvom riadku), lebo zoznam ARCore uvádza konkrétne varianty.
 
 ## Kontext
 
