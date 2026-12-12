@@ -77,9 +77,9 @@ Nie je to náhradné riešenie z núdze, je to **lepší plán**:
 | **DOD február 2027** | jeden merací beh v budove plnej ľudí. Nič sa nenasadzuje, nikto z návštevníkov appku nevidí. Je to jediná príležitosť odmerať tracking v dave a stojí 4 h. |
 | **DOD február 2028** | ostrá prevádzka aplikácie pre návštevníkov, **po** odovzdaní práce. To, že projekt pokračuje aj po obhajobe, je argument pre fakultu, nie súčasť práce. |
 
-> **Ešte overiť:** či fakulta nemá **jesenný termín dňa otvorených dverí** (november býva bežný).
-> Ak áno, nahradí pozvané triedy a vyhodnotenie prebehne na skutočnom DOD vnútri semestra 3.
-> Zmenil by sa tým iba názov udalosti v balíku 3.3, nie rozpočet ani poradie práce.
+> **Overené:** jesenný termín dňa otvorených dverí fakulta nemá. Pozvané triedy v novembri 2027
+> sú preto základná varianta, nie núdzová
+> ([prezentácia návrhu témy](2026-09-21-prezentacia-navrh-temy.md)).
 
 ---
 
@@ -362,8 +362,8 @@ Nikdy sa nevypúšťa 2.1 a 2.7. Replay je nástroj, bez ktorého sa ladí v ter
 **Cieľ:** nasadiť aplikáciu na reálnu udalosť, vyhodnotiť dáta z reálnych používateľov a napísať
 prácu.
 
-**Udalosť je v novembri 2027** — tri až štyri pozvané triedy stredoškolákov po 20–25 ľuďoch, alebo
-jesenný DOD, ak ho fakulta má. September a október sú na odolnosť a prípravu (36 h, čo je pri
+**Udalosť je v novembri 2027** — tri až štyri pozvané triedy stredoškolákov po 20–25 ľuďoch;
+jesenný DOD fakulta nemá. September a október sú na odolnosť a prípravu (36 h, čo je pri
 9,5 h týždenne pohodlné), november na udalosť, december a január na vyhodnotenie a písanie.
 
 ### Pracovné balíky
@@ -441,17 +441,20 @@ triedy sa z pevného termínu stal posunuteľný a **kritická cesta sa skrátil
 
 Tri veci menia plán a treba na ne odpoveď skôr, než sa začne pracovať:
 
-1. **Či fakulta nemá jesenný termín dňa otvorených dverí** (november býva bežný). Ak áno,
-   nahradí pozvané triedy a vyhodnotenie prebehne na skutočnom DOD vnútri semestra 3 — mení sa
-   tým názov udalosti v balíku 3.3, nie rozpočet ani poradie práce.
+> Body 1 a 2 sú zodpovedané v [prezentácii návrhu témy](2026-09-21-prezentacia-navrh-temy.md):
+> jesenný DOD fakulta nemá a práca je len pre Android. Otvorený ostáva posun poradia semestrov
+> a bod 3.
 
-   Druhá, širšia otázka na to isté: **dá sa poradie semestrov posunúť** tak, aby tretí bol letný
+1. ~~**Či fakulta nemá jesenný termín dňa otvorených dverí.**~~ Nemá. Pozvané triedy v novembri
+   2027 sú základná varianta.
+
+   Druhá, širšia otázka na to isté, **stále otvorená**: **dá sa poradie semestrov posunúť** tak, aby tretí bol letný
    a končil v júni 2028? Vtedy by DOD vo februári 2028 padol do jeho stredu a vyhodnotenie by
    prebehlo na skutočnom dni otvorených dverí s najväčšou možnou vzorkou. Ak to študijný plán
    dovolí, je to lepšia varianta než pozvané triedy a plán sa na ňu prepíše bez zmeny obsahu práce.
-2. **Android, alebo aj iOS.** Plán počíta s Androidom (ARKit bol z projektu odstránený).
-   Návrat iOS je technicky priechodný cez AR Foundation, ale znamená Mac, vývojársky účet
-   a približne 25 h navyše, ktoré v rozpočte nie sú.
+2. ~~**Android, alebo aj iOS.**~~ Len Android; iOS a ARKit sú mimo rozsahu. Návrat iOS by
+   znamenal Mac, vývojársky účet a približne 25 h navyše. Návštevníci s iPhonom sú riziko pri
+   inštalácii z obchodu (bod 3).
 3. **Ako sa aplikácia dostane k návštevníkom** — požičané zariadenia fakulty (lepšie dáta,
    menšia vzorka) alebo inštalácia z obchodu (väčšia vzorka, špinavšie dáta). Určuje to veľkosť
    N v semestri 3 a spôsob vyhodnotenia.
@@ -462,6 +465,6 @@ Tri veci menia plán a treba na ne odpoveď skôr, než sa začne pracovať:
 
 Aby bol rozsah obhájiteľný, mimo zostáva: okluzia virtuálnych objektov reálnymi, rekonštrukcia
 geometrie budovy z kamery, viacpoužívateľské zdieľané AR, exteriérová navigácia a prepojenie
-areálu, integrácia s rozvrhom, a trvalá prevádzka aplikácie po skončení projektu.
+areálu, integrácia s rozvrhom, verzia pre iOS, a trvalá prevádzka aplikácie po skončení projektu.
 
 Každá z nich je samostatná téma a niektoré sú prirodzeným pokračovaním.

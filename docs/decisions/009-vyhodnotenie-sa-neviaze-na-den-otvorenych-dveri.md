@@ -75,9 +75,10 @@ vypúšťa ako prvé — časticový filter, nie hra ani meranie.
 zákonných zástupcov s fotografovaním a so zberom telemetrie. Je to v balíku 3.2 a treba to začať
 v lete, nie v októbri.
 
-**Overiť ešte pred schválením zadania**, či fakulta nemá **jesenný termín dňa otvorených dverí**.
-Ak áno, nahradí pozvané triedy a vyhodnotenie prebehne na skutočnom DOD vnútri semestra 3. Mení sa
-tým názov udalosti v balíku 3.3, nie rozpočet ani poradie práce.
+**Overené:** jesenný termín dňa otvorených dverí fakulta nemá
+([prezentácia návrhu témy](../2026-09-21-prezentacia-navrh-temy.md)). Pozvané triedy sú preto
+základná varianta, nie núdzová. Otvorené ostáva len to, či sa dá posunúť poradie semestrov tak,
+aby tretí končil v júni 2028 a vyhodnotenie padlo na DOD vo februári 2028.
 
 ## Súvisiace
 
