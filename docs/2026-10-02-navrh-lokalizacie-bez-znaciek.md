@@ -1,6 +1,8 @@
 # Návrh: lokalizácia bez značiek a mozaiky proti driftu
 
-**Verzia:** 0.3.1-alpha · **Dátum:** 2026-10-02 · **Stav:** nápad na rozbor, nič rozhodnuté
+**Verzia:** 0.3.1-alpha · **Dátum:** 2026-10-02 · **Stav:** časť 1 (VPS) rozhodnutá v
+[ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md), bez značiek aj pri mapovaní; časť 2
+(mozaiky) otvorená
 
 Zapísané z brainstormingu. Rozoberie sa po terénnom teste `0.3.1-alpha`
 ([protokol](2026-09-17-protokol-testu-viacerych-znaciek.md)) — kým nie je odmerané, či fit

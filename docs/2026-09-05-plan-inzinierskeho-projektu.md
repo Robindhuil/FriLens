@@ -1,7 +1,8 @@
 # Plán inžinierskeho projektu — tri semestre
 
 **Verzia:** 0.2.0-alpha · **Dátum:** 2026-09-05 · **Stav:** návrh pre vedúceho projektu ·
-**Zmenené:** 2026-10-03, viď [zmenu plánu](#zmena-plánu-2026-10-03)
+**Zmenené:** 2026-10-03 a 2026-12-12, viď [zmenu plánu 2026-10-03](#zmena-plánu-2026-10-03)
+a [2026-12-12](#zmena-plánu-2026-12-12)
 **Rozpočet:** 3 × 125 h = **375 h** · **Predpoklad:** [ADR 008](decisions/008-rozsirenie-rozsahu-na-navigaciu-a-hru.md)
 
 ---
@@ -203,6 +204,55 @@ budú hodiny zapísané — nie odhadom.
 2. Prehrávanie nahrávky v appke.
 3. Korekcia B (výška podlahy), potom A (kurz podľa chodieb), ladené na nahrávkach.
 4. Navigácia (1.7).
+
+> Poradie nahradila [zmena plánu 2026-12-12](#zmena-plánu-2026-12-12). Otázky terénneho testu
+> v bode 1 platia ďalej.
+
+## Zmena plánu 2026-12-12
+
+### Čo sa stalo
+
+**Testovací telefón je zničený.** Redmi Note 10 Pro, z ktorého sú všetky terénne čísla, je
+vyradený. Terénny test 0.3.2 sa preto nespravil a pred ďalším treba nový telefón overiť
+([ADR 011](decisions/011-vymena-testovacieho-telefonu.md)).
+
+**Značky sa nahrádzajú polohou z obrazu.** Zarovnanie zo značiek je presné, ale len pri značke.
+Ďalej drift ARCore narastie na pol metra po 25 – 45 m chôdze. Rozhodlo sa určovať polohu
+z obrazu voči mape nafotenej telefónom a mapu nasadiť na steny modelu výpočtom, bez značiek aj
+pri mapovaní ([ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md)).
+
+### Rozhodnutia
+
+1. **Balíky 1.1 a 1.2 v pôvodnej podobe padajú.** Nahrádza ich mapovanie a lokalizácia
+   z obrazu, odhadom **31 – 44 h** (rozpis v [ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md#dôsledky)).
+   Zhoda modelu s budovou sa meria ďalej, ale proti pásmu alebo fitu zo značiek, nie mapou
+   nasadenou na model.
+2. **Kód značiek ostáva zmrazený** ako porovnávací nástroj podľa zmeny plánu 2026-10-03.
+3. **Najprv doma.** Mapovanie a lokalizácia sa odladia v byte, s pózou z ARCore ako
+   referenciou. Na fakultu sa ide s postupom, ktorý doma funguje.
+
+### Dôsledok pre semester 1
+
+Akceptačné kritériá nižšie stoja na značkách, takže sa menia. Koniec semestra je blízko
+a **hodiny sa stále nezapisujú**, hoci to zmena plánu 2026-10-03 určila. Čo sa za semester
+odovzdáva a ktoré kritériá platia, treba dohodnúť s vedúcim projektu. Kým sa to nestane,
+kritériá nižšie sa neprepisujú.
+
+### Najbližšie kroky v poradí
+
+1. Príprava notebooku: `tools/mapping/setup.ps1`. ✅ 2026-12-12, PyTorch s CUDA beží na RTX 3060.
+2. Export pôdorysu a stien z modelu, potom monitor v Rerune. Najprv prehrá októbrové logy.
+3. Výpočet mapy `tools/mapping/frilens_map.py`, najprv z obyčajného videa.
+4. Mapovací režim vo FriLens: snímky s pózou, stream na notebook cez `adb reverse`.
+5. Test určovania polohy doma, potom nasadenie mapy na steny modelu.
+
+Popri tom, mimo poradia:
+
+- telefón podľa [ADR 011](decisions/011-vymena-testovacieho-telefonu.md) a jeho overenie,
+- dohoda s vedúcim o tom, čo sa za semester 1 odovzdáva,
+- terénny test s novým telefónom: `M1`↔`M2` pásmom (očakávané 6,86 m), šírka
+  `ra000_corridor_3` (v modeli 3,20 m) a drift pri 50 – 100 m chôdzi. Pod 1 m prístup
+  z ADR 012 drží, nad 3 m ho treba prehodnotiť.
 
 ---
 

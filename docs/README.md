@@ -2,6 +2,11 @@
 
 **Verzia:** 0.3.1-alpha · **Stav:** fázy 0–3 a 5 hotové; rozsah rozšírený ([ADR 008](decisions/008-rozsirenie-rozsahu-na-navigaciu-a-hru.md))
 
+> **Od 2026-12-12:** značky sa nahrádzajú určovaním polohy z obrazu voči mape nafotenej
+> telefónom ([ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md)). Redmi Note 10 Pro
+> je zničený, nový telefón sa vyberá a overuje podľa [ADR 011](decisions/011-vymena-testovacieho-telefonu.md).
+> Poradie práce je v [zmene plánu 2026-12-12](2026-09-05-plan-inzinierskeho-projektu.md#zmena-plánu-2026-12-12).
+
 Prístroj je overený v teréne na Redmi Note 10 Pro: prejdená vzdialenosť sedí na −2,7 %, kotvy
 prežijú stratu trackingu a kladenie diskov na navmesh funguje.
 
@@ -35,7 +40,7 @@ obmedzeniami: [ADR 008](decisions/008-rozsirenie-rozsahu-na-navigaciu-a-hru.md).
 |---|---|
 | [Plán inžinierskeho projektu](2026-09-05-plan-inzinierskeho-projektu.md) | tri semestre po 125 h: cieľ, pracovné balíky s hodinami, akceptačné kritériá, čo sa vypúšťa pri sklzu |
 | [Predbežné výsledky 0.3.1](2026-10-03-predbezne-vysledky-0.3.1.md) | voľný beh v break roome: fit z dvoch značiek drží na centimetre a desatiny stupňa, jedna značka nie; skoky mapy bez straty trackingu; čo zmeniť na formálnom teste |
-| [Návrh lokalizácie bez značiek](2026-10-02-navrh-lokalizacie-bez-znaciek.md) | nápad na rozbor po teste 0.3.1: poloha z obrazu (VPS cez COLMAP + HLoc) a nenápadné mozaiky proti driftu, riziká, odhady, poradie |
+| [Návrh lokalizácie bez značiek](2026-10-02-navrh-lokalizacie-bez-znaciek.md) | VPS rozhodnuté v [ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md), mozaiky otvorené: poloha z obrazu (VPS cez COLMAP + HLoc) a nenápadné mozaiky proti driftu, riziká, odhady, poradie |
 | [Návrh kalibrácie z viacerých značiek](2026-09-09-navrh-kalibracie-viac-znaciek.md) | prečo je zarovnanie z jednej značky nepoužiteľné a čím sa nahradí: solver, brána kvality, dva režimy, ukazovateľ dôvery |
 | [Plán implementácie kalibrácie](2026-09-09-plan-implementacie-kalibracie.md) | sedem úloh po krokoch: solver a jeho overovač, zber observácií, zapojenie, dva režimy, dôvera, log, build a terénna skúška |
 | [Plán zamerania značky](2026-09-09-plan-zamerania-znacky.md) | kam a ako sa značky lepia a merajú; sekcia o orientácii je zastaraná, viď [ADR 010](decisions/010-kurz-z-poloh-znaciek-sklon-z-gravitacie.md) |
@@ -56,6 +61,8 @@ obmedzeniami: [ADR 008](decisions/008-rozsirenie-rozsahu-na-navigaciu-a-hru.md).
 | [ADR 008 — Rozšírenie rozsahu na navigáciu a hru](decisions/008-rozsirenie-rozsahu-na-navigaciu-a-hru.md) | prečo sa zadanie mení, čo z merania zostáva a prečo je herné stanovište zameraná značka |
 | [ADR 009 — Vyhodnotenie sa neviaže na DOD](decisions/009-vyhodnotenie-sa-neviaze-na-den-otvorenych-dveri.md) | prečo sa nemeria na dni otvorených dverí, hoci je appka preň, a čo sa meria namiesto toho |
 | [ADR 010 — Kurz z polôh značiek, sklon z gravitácie](decisions/010-kurz-z-poloh-znaciek-sklon-z-gravitacie.md) | prečo sa natočenie značky do zarovnania nepoužije, prečo sa mierka nefituje a čo z toho plynie pre obsluhu |
+| [ADR 011 — Výmena testovacieho telefónu](decisions/011-vymena-testovacieho-telefonu.md) | v akom poradí skúšať náhradu za Redmi Note 10 Pro a ktorými dvoma testami sa nový telefón prijme |
+| [ADR 012 — Poloha z obrazu namiesto značiek](decisions/012-poloha-z-obrazu-namiesto-znaciek.md) | prečo VPS úplne nahrádza značky, mapa z telefónu nasadená na steny modelu, monitor v Rerune a čo ostáva otvorené |
 
 Východiskový návrh testu žije vo FriWorlde:
 [`FriWorld/docs/2026-08-29-frilens-ar-test.md`](../../FriWorld/docs/2026-08-29-frilens-ar-test.md).
