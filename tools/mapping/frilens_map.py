@@ -191,6 +191,132 @@ def pairs_from_poses(names, centers, forwards, k=20):
     return pairs
 
 
+# --- hloc --------------------------------------------------------------------------
+
+
+def single_process_loading():
+    """Makes every torch DataLoader load in this process.
+
+    hloc's matcher asks for 5 workers. On Windows each one is a new process that loads all of
+    torch and CUDA (~1.4 GB committed apiece), and next to Unity that ran the page file out:
+    WinError 1455, "The paging file is too small". Matching waits on the GPU anyway, so loading
+    pairs in the main process costs next to nothing."""
+    import torch.utils.data as data
+
+    if getattr(data.DataLoader, "frilens_single_process", False):
+        return
+
+    class SingleProcess(data.DataLoader):
+        frilens_single_process = True
+
+        def __init__(self, *args, **kwargs):
+            kwargs["num_workers"] = 0
+            super().__init__(*args, **kwargs)
+
+    data.DataLoader = SingleProcess
+
+
+def confs():
+    from hloc import extract_features, match_features
+
+    single_process_loading()
+    return (extract_features.confs["superpoint_aachen"], extract_features.confs["netvlad"],
+            match_features.confs["superpoint+lightglue"])
+
+
+def read_pairs(path):
+    with open(path, encoding="utf-8") as handle:
+        return {tuple(sorted(line.split())) for line in handle if line.strip()}
+
+
+def run_sfm(root, names, work, intrinsics=None, extra_pairs=(), single_camera=True):
+    """Features, pairs (retrieval + extra_pairs), matching and incremental SfM.
+
+    single_camera: one phone, one camera configuration, so COLMAP refines one set of
+    intrinsics for all snapshots. Returns (model or None, number of pieces the map fell into)."""
+    import pycolmap
+    from hloc import extract_features, match_features, pairs_from_retrieval, reconstruction
+
+    local, global_, matcher = confs()
+    work.mkdir(parents=True, exist_ok=True)
+    features = extract_features.main(local, root, image_list=names, feature_path=work / "features.h5")
+    descriptors = extract_features.main(global_, root, image_list=names, feature_path=work / "global.h5")
+    pairs_from_retrieval.main(descriptors, work / "pairs-retrieval.txt",
+                              num_matched=min(10, len(names) - 1))
+    pairs = read_pairs(work / "pairs-retrieval.txt") | set(extra_pairs)
+    (work / "pairs.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(pairs)), encoding="utf-8")
+    matches = match_features.main(matcher, work / "pairs.txt", features=features,
+                                  matches=work / "matches.h5")
+
+    options = {}
+    if intrinsics and intrinsics[0] > 0:
+        fx, fy, cx, cy = intrinsics
+        options = {"camera_model": "OPENCV", "camera_params": f"{fx},{fy},{cx},{cy},0,0,0,0"}
+    model = reconstruction.main(work / "sfm", root, work / "pairs.txt", features, matches,
+                                camera_mode=pycolmap.CameraMode.SINGLE if single_camera
+                                else pycolmap.CameraMode.AUTO, image_list=names,
+                                image_options=options)
+    models = work / "sfm" / "models"
+    pieces = sum(1 for d in models.iterdir() if d.is_dir()) if models.exists() else 0
+    return model, pieces
+
+
+def locate(model, map_work, root, names, camera, out, ransac_px=12):
+    """Finds each image in the map. Returns {name: (cam_from_world or None, inliers)}.
+
+    camera: one pycolmap.Camera for all, or a dict name -> camera."""
+    from hloc import extract_features, match_features, pairs_from_retrieval
+    from hloc.localize_sfm import QueryLocalizer, pose_from_cluster
+    from hloc.utils.parsers import parse_retrieval
+
+    local, global_, matcher = confs()
+    out.mkdir(parents=True, exist_ok=True)
+    features = extract_features.main(local, root, image_list=names, feature_path=out / "features.h5")
+    descriptors = extract_features.main(global_, root, image_list=names, feature_path=out / "global.h5")
+    pairs_from_retrieval.main(descriptors, out / "pairs.txt", num_matched=10,
+                              db_descriptors=map_work / "global.h5")
+    matches = match_features.main(matcher, out / "pairs.txt", features=features,
+                                  matches=out / "matches.h5", features_ref=map_work / "features.h5")
+
+    retrieval = parse_retrieval(out / "pairs.txt")
+    ids = {image.name: image_id for image_id, image in model.images.items() if image.has_pose}
+    localizer = QueryLocalizer(model, {"estimation": {"ransac": {"max_error": ransac_px}}})
+    found = {}
+    for name in names:
+        db = [ids[n] for n in retrieval.get(name, []) if n in ids]
+        cam = camera[name] if isinstance(camera, dict) else camera
+        ret = pose_from_cluster(localizer, name, cam, db, features, matches)[0] if db else None
+        found[name] = (ret["cam_from_world"], int(ret["num_inliers"])) if ret else (None, 0)
+    return found
+
+
+def smoke():
+    """hloc end to end on the sample it ships with: the API, the GPU and the weights."""
+    root = Path.home() / "hloc" / "datasets" / "sacre_coeur"
+    names = sorted(f"mapping/{p.name}" for p in (root / "mapping").glob("*.jpg"))
+    if not names:
+        print(f"vzorka nie je v {root}; setup.ps1 klonuje hloc do %USERPROFILE%\\hloc")
+        return 1
+    work = Path(tempfile.mkdtemp(prefix="frilens-map-smoke-"))
+    started = time.time()
+    # Photographs from different cameras: one set of intrinsics each, not one for all.
+    model, pieces = run_sfm(root, names, work, single_camera=False)
+    if model is None:
+        print("CHYBA  rekonštrukcia nevrátila mapu")
+        return 1
+    cameras = {image.name: image.camera for image in model.images.values() if image.has_pose}
+    queries = [n for n in names if n in cameras][:3]
+    found = locate(model, work, root, queries, cameras, work / "localize")
+    located = sum(1 for pose, inliers in found.values() if pose is not None and inliers >= 50)
+    print(f"mapa: {model.num_reg_images()}/{len(names)} snímok, {pieces} kus(y), "
+          f"{model.num_points3D()} bodov, reprojekcia {model.compute_mean_reprojection_error():.2f} px")
+    print(f"lokalizácia: {located}/3 snímok s aspoň 50 inliermi")
+    print(f"čas {time.time() - started:.0f} s, výstup {work}")
+    ok = model.num_reg_images() >= 8 and located == 3
+    print("smoke prešiel" if ok else "CHYBA  smoke neprešiel")
+    return 0 if ok else 1
+
+
 # --- selftest ----------------------------------------------------------------------
 
 
@@ -320,6 +446,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
+    if args.smoke:
+        return smoke()
     parser.print_help()
     return 1
 
