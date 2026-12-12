@@ -12,6 +12,17 @@ overenie dvoma testami nižšie ešte čaká
 > Ostáva ho prijať tými istými dvoma testami ako ktorýkoľvek iný (8 m úsek proti pásmu,
 > zarovnanie z dvoch značiek). Pri prvom spustení zapísať presné označenie modelu z logu
 > (`device …` v prvom riadku), lebo zoznam ARCore uvádza konkrétne varianty.
+>
+> **Overené 2026-12-12: tento variant ARCore nemá.** Telefón je `25100RA69G`, kódové meno
+> `charoite` (EÚ, `charoite_eea`), Android 15. Obchod Play hlási „Táto aplikácia je k dispozícii
+> iba pre vaše ostatné zariadenia“. Oficiálne APK Google Play Services for AR 1.58 z GitHubu
+> (podpísané Google Inc.) sa nainštaluje, ale v logu píše „Could not locate device profile for
+> Redmi/charoite_eea/charoite“ a relácia sa nevytvorí; vynútené stiahnutie profilov vrátilo
+> `NO_PROFILE_UPDATE`. FriLens 0.4.0-alpha preto prejde do Preview. Riadok „REDMI Note 15 Pro“
+> na zozname teda zrejme patrí inému variantu s iným kódovým menom.
+>
+> **Poučenie pre ďalší telefón:** názov na zozname nestačí. Pred kúpou alebo požičaním overiť,
+> že Obchod Play ponúka na tom konkrétnom kuse „Služby Google Play pre RR“ na inštaláciu.
 
 ## Kontext
 
