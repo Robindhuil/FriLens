@@ -17,7 +17,9 @@ EMPTY = (40, 40, 40)
 
 
 class Coverage:
-    def __init__(self, cell_m=0.5, sectors=8, reach_m=4.0, half_fov_deg=30.0):
+    # 21°: the phone is held upright, so across the room it sees the sensor's short side,
+    # 2·atan(540 / 1384) = 43° on the Redmi Note 10 Pro at 1920×1080.
+    def __init__(self, cell_m=0.5, sectors=8, reach_m=4.0, half_fov_deg=21.0):
         self.cell = cell_m
         self.sectors = sectors
         self.reach = reach_m

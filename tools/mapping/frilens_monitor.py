@@ -219,7 +219,8 @@ class Scene:
         rr.set_time(TIMELINE, duration=t)
         self.snaps.add(p, WHITE)
         f = forward(q)
-        self.coverage.add_view(p[0], p[2], f[0], f[2])
+        if math.hypot(f[0], f[2]) >= 0.3:  # straight at the floor or ceiling: no heading to speak of
+            self.coverage.add_view(p[0], p[2], f[0], f[2])
         self.snap_count += 1
         rr.log("stats/snimky", rr.Scalars(self.snap_count))
 

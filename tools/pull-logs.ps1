@@ -51,7 +51,10 @@ $dirs = & $adb shell "ls -d $remote/frilens-*-map* 2>/dev/null" | ForEach-Object
 foreach ($dir in $dirs) {
     $name = Split-Path $dir -Leaf
     $target = Join-Path $Out $name
-    if (Test-Path (Join-Path $target 'frames.csv')) {
+    # Skip only when complete: a pass pulled while still mapping has frames.csv but not all JPEGs.
+    $remoteCount = [int]((& $adb shell "ls $dir | grep -c jpg") | Select-Object -First 1)
+    $localCount = if (Test-Path $target) { (Get-ChildItem $target -Filter *.jpg).Count } else { 0 }
+    if ((Test-Path (Join-Path $target 'frames.csv')) -and $localCount -ge $remoteCount) {
         Write-Host "už je   $name\"
         continue
     }

@@ -550,6 +550,14 @@ def finish_localize(q, alignment, out, found):
         checks.append(("90. percentil chyby", f"{m_p90 * 100:.1f} cm, {d_p90:.2f}°",
                        f"≤ {limits['p90_m'] * 100:.0f} cm a {limits['p90_deg']}°",
                        m_p90 <= limits["p90_m"] and d_p90 <= limits["p90_deg"]))
+    if same and result["located"] >= 2:
+        # Same log, but ARCore may still have reset its origin between the passes (a camera
+        # restart, a relocalisation). Then the raw comparison measures the reset, not the map.
+        fitted = evaluate(q.centers, q.rotations, offset, vps, same_session=False)
+        frame_ok = not (m_med > max(3 * fitted["error_m"][0], 0.15))
+        checks.append(("súradnice ARCore oboch prechodov", "rovnaké" if frame_ok
+                       else f"posunuté: po fite {fitted['error_m'][0] * 100:.1f} cm, {fitted['error_deg'][0]:.2f}°",
+                       "bez resetu medzi prechodmi", frame_ok))
     checks += covered_camera_checks(q, vps)
     facts = [("mapa", alignment["map_pass"]),
              ("referencia", "póza ARCore v tej istej relácii" if same
@@ -569,10 +577,16 @@ def covered_camera_checks(q, vps):
     log = q.folder.parent / f"{q.session}.csv"
     if not log.exists():
         return []
+    run = read_log(str(log))
+    # map-start changes the camera resolution and ARCore drops tracking for ~1.5 s; that is not a
+    # covered camera (the second home pass reported it as one).
+    starts = [t for _, t, label in run.events() if label.startswith("map-start") and t is not None]
     checks = []
-    for episode in loss_episodes(read_log(str(log))):
+    for episode in loss_episodes(run):
         end = episode.get("end_s")
         if end is None or end < q.times.min() or end > q.times.max():
+            continue
+        if any(0 <= episode["start_s"] - s <= 3.0 for s in starts):
             continue
         after = [i for i in np.argsort(q.times) if q.times[i] > end][:3]
         ok = any(vps[i] is not None for i in after)
@@ -702,6 +716,25 @@ def check_evaluate(check):
     lagged = [(c, pan(t + 0.04)) for c, t in zip(centers[:1].repeat(len(times), 0), times)]
     lag = pose_lag(times, centers[:1].repeat(len(times), 0), [pan(t) for t in times], offset, lagged, True)
     check("posun pózy: nájde +40 ms", lag is not None and lag[0] == 40 and lag[1] < 0.05)
+
+    # Tracking drops at map-start (camera restart) and again later (a hand over the lens): only
+    # the second is a covered-camera test.
+    root = Path(tempfile.mkdtemp(prefix="frilens-map-"))
+    folder = root / "frilens-20990101-000000-map1"
+    write_pass(folder, [((0.1 * i, 1.4, 0.0), 0.0) for i in range(120)])
+    (root / "frilens-20990101-000000.csv").write_text("\n".join([
+        "time_s,event", "10.000,map-start 1; frilens-20990101-000000-map1; camera 1920x1080",
+        "10.300,tracking-lost None", "12.000,tracking-regained after 1.7 s; was None",
+        "30.000,tracking-lost InsufficientFeatures",
+        "45.000,tracking-regained after 15.0 s; was InsufficientFeatures"]) + "\n", encoding="utf-8")
+    covered = covered_camera_checks(read_pass(folder), [(np.zeros(3), np.eye(3))] * 120)
+    check("zakrytie: prerušenie pri map-start sa nepočíta", [c[0] for c in covered] == ["po zakrytí kamery v 45. s"])
+
+    # The same log, but ARCore reset in between: raw errors are the reset, fitted ones are ~0.
+    reset = evaluate(other_centers, other_rotations, offset, vps, same_session=True)
+    fitted = evaluate(other_centers, other_rotations, offset, vps, same_session=False)
+    check("reset ARCore medzi prechodmi sa dá rozoznať",
+          reset["error_m"][0] > max(3 * fitted["error_m"][0], 0.15))
 
 
 SELFTESTS = (check_math, check_pass, check_evaluate)
