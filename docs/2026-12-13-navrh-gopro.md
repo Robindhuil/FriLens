@@ -6,7 +6,7 @@ nezačatá
 Mapu dnes stavia [`frilens_map.py`](../tools/mapping/frilens_map.py) zo snímok telefónu
 ([ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md)). Snímky sú tým horšie, čím
 rýchlejšie sa telefón otáča: ostrosť doma klesla zo 179 pri pomalom otáčaní na 109 pri
-otáčaní nad 30 °/s. GoPro HERO13 má širší záber a pri 60 fps kratšiu expozíciu. Z videa sa
+otáčaní nad 30 °/s. GoPro HERO13 má širší záber a pri 100 fps kratšiu expozíciu (1/100 s). Z videa sa
 navyše dá vybrať najostrejší snímok z okolia, nie len ten, ktorý padol na spúšť.
 
 Telefón a GoPro budú na jednom držiaku a oba na kábli v notebooku. Telefón robí to isté
@@ -35,9 +35,45 @@ Device`. Notebook dostal adresu `172.27.116.53` a kamera počúva na `172.27.116
 Adresa má tvar `172.2X.1YZ.51`, kde XYZ sú posledné tri číslice sériového čísla (…716).
 Kamera hlási verziu Open GoPro 2.0 a firmvér H24.01.02.02.00.
 
-Kamera zatiaľ nastavená na 4K 16:9 pri 60 fps, objektív Linear, HyperSmooth Low. Batéria
-69 %, voľných 24,8 GB, podľa kamery asi 53 minút videa. Z kamery sa zatiaľ len čítalo, nič
-sa na nej nemenilo.
+Pôvodne bola kamera v jednoduchom ovládaní (Easy), NTSC, 4K 16:9 pri 60 fps, objektív
+Linear, HyperSmooth Low. Batéria mala 69 % a na karte bolo voľných 24,8 GB.
+
+**Ovládanie cez kábel funguje** (skúšobné skripty, dva krátke klipy):
+
+| čo | výsledok |
+|---|---|
+| `wired_usb`, `keep_alive` | 200, do 0,2 s |
+| `shutter/start` | odpoveď po 0,64 s, status 10 = 1 po 0,70 s |
+| `shutter/stop` | status 10 aj 8 na 0 po 1,9 s |
+| `media/list` | nový súbor sa objaví hneď po zastavení (`GX010264.MP4`, `GX010265.MP4`) |
+| sťahovanie `/videos/DCIM/…` | 37,5 MB/s, takže 13 GB za asi 6 minút |
+| status 70, 54, 6 | batéria 69 → 66 %, voľné miesto v KB, prehriatie 0 |
+
+**Nastavenia.** V režime Easy kamera odmietne každé nastavenie obrazu (403 s prázdnym
+`available_options`). Po prepnutí na Pro (`175 = 1`) to platí takto:
+
+- HERO13 má snímky za sekundu v nastavení **234**, nie v 3, a pomer strán zapisuje aj do
+  `193` (Framing).
+- Pri 4:3 kamera ponúka len 2,7K (`2 = 111`, 2704 × 2028), a to len pri jednej frekvencii:
+  120 fps pri NTSC alebo 100 fps pri PAL. Pri 16:9 ponúka 5.3K až 1080, pri 8:7 5.3K a 4K,
+  ale pri 8:7 len objektív Wide.
+- Linear spolu so 4:3 a vypnutým HyperSmooth kamera prijme.
+- Nové hodnoty sa v `/gopro/camera/state` objavia až po 0,5 až 1 s.
+- Odmietnutie s neplatnou hodnotou vráti `supported_options` (všetko, čo kamera pozná).
+  S platnou, ale práve nedostupnou hodnotou vráti `available_options` (čo sa dá teraz).
+
+**GPMF v klipe** (prúd 3, `gpmd`; ffmpeg `-map 0:3 -c copy -f data`): `GYRO` pri 200 Hz
+(`SCAL` 939, rad/s, poradie osí `ORIN` ZXY), `ACCL` pri 200 Hz a `CORI` (orientácia
+kamery) pri frekvencii videa. Ďalej je tam `SHUT` (expozícia) a `ISOE`. Typy GPMF sa
+musia preložiť na `struct`: `s` → `h`, `S` → `H`, `l` → `i`, `L` → `I`.
+
+**Obraz.** 2,7K 4:3 pri 120 fps: H.265, 60 Mb/s, čiže asi 13,5 GB za 30 minút. Expozícia
+v obývačke cez deň bola 1/121 s pri ISO 1587.
+
+**Kamera ostala nastavená** na Pro, PAL, 4:3, 2,7K, 100 fps, Linear a HyperSmooth Off.
+Ovládanie cez kábel je vrátené (`wired_usb?p=0`). PAL je zvolený preto, že sieť je
+50 Hz: pri 100 fps a expozícii 1/100 s LED svetlá neblikajú a nerobia pruhy. Oba skúšobné
+klipy ostali na karte.
 
 ## 1. Appka 0.4.2
 
@@ -103,15 +139,16 @@ knižnicu (`urllib`, `threading`). Monitor ho zapne voľbou `frilens_monitor.py 
 
    | nastavenie | ID | hodnota |
    |---|---|---|
-   | pomer strán | 108 | 0 (4:3) |
-   | rozlíšenie | 2 | 4 (2.7K) |
-   | snímky za sekundu | 3 | 5 (60) |
+   | ovládanie | 175 | 1 (Pro); v Easy kamera odmietne všetko ostatné |
+   | proti blikaniu | 134 | 1 (PAL, sieť 50 Hz) |
+   | pomer strán | 108 | 0 (4:3); rozlíšenie sa samo zmení na 2,7K (`2 = 111`) |
+   | snímky za sekundu | 234 | 2 (100) |
    | objektív | 121 | 4 (Linear) |
    | HyperSmooth | 135 | 0 (Off) |
 
-   Odmietnutie (403) vráti povolené hodnoty a monitor ich vypíše. Potom prečíta
-   `/gopro/camera/state` a ak sa niektoré nastavenie nezhoduje, varuje so skutočnou hodnotou.
-   Či kamera povolí Linear spolu so 4:3 a vypnutým HyperSmooth, sa zatiaľ neoverilo.
+   Odmietnutie (403) vráti `available_options` a monitor ich vypíše. Po 1 s monitor prečíta
+   `/gopro/camera/state` (nové hodnoty sa tam objavia s oneskorením). Ak sa niektoré
+   nastavenie nezhoduje, varuje so skutočnou hodnotou a s `2` (rozlíšenie).
 3. `GET /gopro/camera/keep_alive` každé 3 s, ako odporúča Open GoPro.
 4. Stav `/gopro/camera/state` každé 2 s: status 10 (nahráva), 70 (batéria v %),
    54 (voľné miesto v KB) a 6 (prehrieva sa).
@@ -203,9 +240,10 @@ Výsledok je nový priečinok `frilens-…-mapN-gopro\` vedľa prechodu.
 ### 4.1 Gyroskop z videa
 
 ffprobe nájde v každej kapitole dátový prúd `gpmd` a dá časy jeho paketov. ffmpeg ho vytiahne
-(`-map 0:<n> -c copy -f rawvideo`). Vlastný parser formátu GPMF (KLV) vyberie `GYRO`
-a vydelí ho hodnotou `SCAL`. Vzorky paketu sa rozložia rovnomerne na jeho trvanie. Kapitoly
-idú za sebou, takže čas kapitoly k začína súčtom dĺžok predošlých.
+(`-map 0:<n> -c copy -f data`). Vlastný parser formátu GPMF (KLV) vyberie `GYRO`
+a vydelí ho hodnotou `SCAL`. Typy GPMF sa prekladajú na `struct` (viď vyššie). Vzorky
+paketu sa rozložia rovnomerne na jeho trvanie. Kapitoly idú za sebou, takže čas kapitoly k
+začína súčtom dĺžok predošlých.
 
 Výsledkom je čas videa a veľkosť uhlovej rýchlosti v rad/s. Používa sa len veľkosť, takže
 nezáleží na poradí osí GoPro ani na tom, ako je na držiaku natočená. ffmpeg 9.1 je na
@@ -253,7 +291,7 @@ Priečinok má ten istý tvar ako prechod z telefónu:
 - `frames.csv` s rovnakou hlavičkou. `time_s` je čas telefónu, póza z interpolácie,
   `fx, fy, cx, cy` sú 0 a `ang_speed_dps` je z telefónu.
 - `capture.json` s `device` „GoPro HERO13 Black“, `camera_configuration` napríklad
-  „2704x2028 60 fps Linear“, `transformation` „None“ a menom zdrojového prechodu.
+  „2704x2028 100 fps Linear“, `transformation` „None“ a menom zdrojového prechodu.
 - `sync.json` a `sync.png`.
 
 `build` a `localize` ostávajú bez zmeny:
@@ -302,12 +340,12 @@ Pred dlhým prechodom sa overí:
 
 | riziko | čo s ním |
 |---|---|
-| kamera nepovolí Linear + 4:3 + HyperSmooth Off | monitor to povie pri štarte; náhrada je 16:9 |
+| vysoké ISO pri 1/100 s (doma cez deň 1587) | šum je pre črty menší problém ako rozmazanie; overí minútový test, na fakulte je svetla viac |
 | gyroskop a obraz videa majú voči sebe malý posun | prejaví sa ako chyba zarovnania mapy z GoPro; `localize` už odhaduje oneskorenie, takže sa dá zmerať |
 | ARCore pri kývnutí stratí sledovanie | medzery sa preskočia; kývnutie má byť mierne |
-| rolling shutter bez HyperSmooth | pri 60 fps je krátky; výber najostrejšieho snímku ho pri otáčaní zmierni |
+| rolling shutter bez HyperSmooth | pri 100 fps je krátky; výber najostrejšieho snímku ho pri otáčaní zmierni |
 | GoPro sa na držiaku počas 30 minút prehreje | monitor sleduje status 6 |
-| veľké video | asi 60 Mb/s, čiže okolo 13 GB za 30 minút; na karte je 24,8 GB |
+| veľké video | 60 Mb/s, čiže asi 13,5 GB za 30 minút; na karte je 25,8 GB, sťahovanie asi 6 minút |
 
 ## Mimo rozsahu
 
