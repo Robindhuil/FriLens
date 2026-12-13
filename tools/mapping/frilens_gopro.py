@@ -106,6 +106,68 @@ def phone_rate(t, ok, q):
     angle = 2 * np.arccos(np.abs(np.sum(q[1:] * q[:-1], axis=1)).clip(0, 1))
     return ((t[1:] + t[:-1]) / 2)[good], (angle / np.where(dt > 0, dt, 1))[good]
 
+def on_grid(t, v, start, end):
+    """v resampled at HZ from start to end and box-smoothed; NaN where samples are MAX_GAP_S apart."""
+    grid = np.arange(start, end, 1 / HZ)
+    out = np.interp(grid, t, v)
+    i = np.searchsorted(t, grid).clip(1, len(t) - 1)
+    out[(t[i] - t[i - 1] > MAX_GAP_S) | (grid < t[0]) | (grid > t[-1])] = np.nan
+    w = max(1, int(round(SMOOTH_S * HZ)))
+    kernel = np.ones(w) / w
+    have = ~np.isnan(out)
+    weight = np.convolve(have, kernel, "same")
+    smooth = np.convolve(np.where(have, out, 0.0), kernel, "same") / np.where(weight > 0, weight, 1)
+    smooth[~have] = np.nan
+    return grid, smooth
+
+
+def ncc_at(g, p, lag):
+    """Normalized correlation of g[k] with p[k + lag] over the samples both have."""
+    if lag >= 0:
+        a, b = g, p[lag:]
+    else:
+        a, b = g[-lag:], p
+    n = min(len(a), len(b))
+    a, b = a[:n], b[:n]
+    m = ~(np.isnan(a) | np.isnan(b))
+    if m.sum() < 2 * HZ:
+        return -1.0
+    a, b = a[m] - a[m].mean(), b[m] - b[m].mean()
+    d = math.sqrt(float(a @ a) * float(b @ b))
+    return float(a @ b) / d if d > 0 else -1.0
+
+
+def best_shift(g, g0, p, p0, center, span):
+    """The offset a (phone time = video time + a) within center ± span where g and p agree best,
+    refined between grid steps by a parabola. g starts at video time g0, p at phone time p0."""
+    lags = np.arange(math.floor((g0 + center - span - p0) * HZ), math.ceil((g0 + center + span - p0) * HZ) + 1)
+    scores = np.array([ncc_at(g, p, int(lag)) for lag in lags])
+    i = int(np.argmax(scores))
+    frac = 0.0
+    if 0 < i < len(scores) - 1:
+        y0, y1, y2 = scores[i - 1:i + 2]
+        if y0 - 2 * y1 + y2 < 0:
+            frac = 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2)
+    return (lags[i] + frac) / HZ + p0 - g0, float(scores[i])
+
+
+def synchronise(tg, rg, tp, rp, a0):
+    """t_phone = a + b · t_video from the gyro (tg, rg) and the phone (tp, rp); a0 is a guess
+    within SEARCH_S. Returns a, b, the correlation over the pass and those of the two edges."""
+    gv, g = on_grid(tg, rg, tg[0], tg[-1])
+    pv, p = on_grid(tp, rp, tp[0], tp[-1])
+    a, score = best_shift(g, gv[0], p, pv[0], a0, SEARCH_S)
+    if gv[-1] - gv[0] < 3 * EDGE_S:  # too short for the clocks to drift apart measurably
+        return a, 1.0, score, (score, score)
+    edges = []
+    for lo in (0, len(g) - int(EDGE_S * HZ)):
+        part = slice(lo, lo + int(EDGE_S * HZ))
+        shift, s = best_shift(g[part], gv[lo], p, pv[0], a, 0.2)
+        edges.append((gv[lo] + EDGE_S / 2, shift, s))
+    (t1, o1, s1), (t2, o2, s2) = edges
+    drift = (o2 - o1) / (t2 - t1)
+    return o1 - drift * t1, 1 + drift, score, (s1, s2)
+
 
 # --- selftest ------------------------------------------------------------------------
 
@@ -132,7 +194,24 @@ def check_phone_rate(check):
     check("telefón: 0,5 rad/s, páry so stratou vynechané", len(rate) == len(t) - 3 and np.allclose(rate, 0.5, atol=1e-6))
 
 
-SELFTESTS = [check_gpmf, check_phone_rate]
+def check_sync(check):
+    rng = np.random.default_rng(7)
+    f, phase, amp = rng.uniform(0.05, 3.0, 12), rng.uniform(0, 2 * np.pi, 12), rng.uniform(0.1, 0.6, 12)
+
+    def rate(t):
+        return np.abs(0.3 + (amp[:, None] * np.sin(2 * np.pi * f[:, None] * t + phase[:, None])).sum(0))
+
+    a_true, b_true = 812.345, 1 + 30e-6
+    tg = np.arange(0, 1800, 1 / 200)
+    rg = rate(a_true + b_true * tg) + rng.normal(0, 0.02, len(tg))
+    tp = np.sort(rng.uniform(a_true - 5, a_true + 1805, 1810 * 30))
+    rp = rate(tp) + rng.normal(0, 0.02, len(tp))
+    a, b, score, edges = synchronise(tg, rg, tp, rp, a_true + 0.7)
+    check(f"zhoda času: posun {a - a_true:+.4f} s, rozchod {(b - 1) * 1e6:.1f} ppm, korelácia {score:.2f}",
+          abs(a - a_true) < 0.005 and abs((b - 1) - 30e-6) < 5e-6 and score > 0.9 and min(edges) > 0.9)
+
+
+SELFTESTS = [check_gpmf, check_phone_rate, check_sync]
 
 
 def selftest():
