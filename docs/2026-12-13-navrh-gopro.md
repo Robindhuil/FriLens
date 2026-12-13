@@ -1,0 +1,329 @@
+# Návrh: GoPro HERO13 ako druhá kamera pri mapovaní
+
+**Verzia:** 0.4.2-alpha · **Dátum:** 2026-12-13 · **Stav:** návrh schválený, implementácia
+nezačatá
+
+Mapu dnes stavia [`frilens_map.py`](../tools/mapping/frilens_map.py) zo snímok telefónu
+([ADR 012](decisions/012-poloha-z-obrazu-namiesto-znaciek.md)). Snímky sú tým horšie, čím
+rýchlejšie sa telefón otáča: ostrosť doma klesla zo 179 pri pomalom otáčaní na 109 pri
+otáčaní nad 30 °/s. GoPro HERO13 má širší záber a pri 60 fps kratšiu expozíciu. Z videa sa
+navyše dá vybrať najostrejší snímok z okolia, nie len ten, ktorý padol na spúšť.
+
+Telefón a GoPro budú na jednom držiaku a oba na kábli v notebooku. Telefón robí to isté
+čo doteraz: ARCore, snímky a správy pre monitor. GoPro natáča video. Po prechode sa
+z videa vyberú snímky, každý dostane pózu z ARCore z toho istého okamihu a mapa sa z nich
+postaví tými istými nástrojmi. **Cieľ:** jeden dlhý prechod bytom dá mapu z telefónu aj mapu
+z GoPro a tie sa dajú porovnať. Na boarde to je karta *Spike: GoPro 13 ako kamera pre mapu,
+telefón pre ARCore*.
+
+## Rozhodnutia
+
+| otázka | rozhodnutie |
+|---|---|
+| upevnenie | jeden držiak, oba objektívy čo najbližšie pri sebe a otočené rovnakým smerom |
+| pripojenie | telefón aj GoPro na kábli v notebooku |
+| ovládanie GoPro | monitor cez Open GoPro po USB (HTTP), nie ručne |
+| zhoda času | gyroskop GoPro proti otáčaniu telefónu z ARCore, kývnutie na začiatku a na konci |
+| póza snímky z GoPro | póza telefónu z ARCore v čase snímky; vzdialenosť objektívov (pár cm) sa zanedbáva |
+| parametre objektívu GoPro | dopočíta COLMAP, žiadna kalibrácia vopred |
+| čo musí byť hotové pred dlhým prechodom | appka 0.4.2 a monitor; prevod videa stačí po ňom, ale overí sa na minútovom teste |
+
+## Overené na kamere (2026-12-13)
+
+GoPro v režime USB *GoPro Connect* sa vo Windows ukáže ako sieťový adaptér `UsbNcm Host
+Device`. Notebook dostal adresu `172.27.116.53` a kamera počúva na `172.27.116.51:8080`.
+Adresa má tvar `172.2X.1YZ.51`, kde XYZ sú posledné tri číslice sériového čísla (…716).
+Kamera hlási verziu Open GoPro 2.0 a firmvér H24.01.02.02.00.
+
+Kamera zatiaľ nastavená na 4K 16:9 pri 60 fps, objektív Linear, HyperSmooth Low. Batéria
+69 %, voľných 24,8 GB, podľa kamery asi 53 minút videa. Z kamery sa zatiaľ len čítalo, nič
+sa na nej nemenilo.
+
+## 1. Appka 0.4.2
+
+### Pózy každého snímku: `poses.csv`
+
+`MappingCapture` počas prechodu zapisuje do priečinka prechodu ďalší súbor, jeden riadok
+za každý snímok Unity:
+
+```
+time_s,tracking,px,py,pz,qx,qy,qz,qw
+```
+
+- `time_s` je na tých istých hodinách ako `frames.csv` (`Time.time`). Transform kamery
+  prečítaný v `LateUpdate` v snímke k patrí k obrazu ARCore zo snímky k−1; ten istý posun
+  rieši odložená póza v `frames.csv`. Riadok preto dostane čas predchádzajúceho snímku a časy
+  v oboch súboroch sa zhodujú.
+- `tracking` je 1 alebo 0, s tou istou podmienkou, akou sa rozhoduje o snímkach
+  (`SessionTracking` a žiadny dôvod straty sledovania).
+- Píše hlavné vlákno cez `StreamWriter` s vyrovnávacou pamäťou a `Flush` raz za sekundu.
+  Pri 25 až 30 fps a 30 minútach to je asi 50 000 riadkov, zhruba 3 MB.
+- `End()` súbor zavrie hneď.
+
+Pózy každého snímku slúžia na zhodu času (otáčanie telefónu) aj na pózy snímok z GoPro
+(interpolácia). Riedke pózy v `frames.csv` na to nestačia.
+
+### Kontrola miesta pri `map-start`
+
+`Begin()` prečíta `PhoneStatus.Read().FreeBytes`. Pod 1 GB prechod nezačne. Do logu ide
+udalosť `map-unavailable; free 0.8 GB` a HUD ostane na „map“. 1 GB stačí na asi 3 400 snímok
+(0,29 MB na snímku), čiže na vyše pol hodiny. Hranica je rovnaká ako varovanie monitora. Keď
+sa miesto zistiť nedá (editor), kontrola sa preskočí. Čistenie stiahnutých prechodov
+z telefónu, ktoré je na tej istej karte, ostáva na neskôr.
+
+### Ukončenie mapovania bez blokovania
+
+Dnes `End()` na hlavnom vlákne čaká až 5 s na zapisovacie vlákno (`m_Worker.Join(5000)`),
+takže AR dovtedy stojí. Po zmene:
+
+- `End()` uzavrie frontu a `poses.csv` a hneď sa vráti. `stat` hneď hlási `on: false`
+  a `queue` postupne klesá.
+- Zapisovacie vlákno po poslednej snímke samo zavrie `frames.csv`.
+- `LateUpdate` zistí, že vlákno skončilo, a až potom zapíše `map-stop … saved … failed …`.
+- Kým vlákno ešte píše, `map-start` sa odmietne udalosťou `map-busy`, aby nový prechod
+  nezačal počas zápisu predošlého.
+- `OnDisable` (vypínanie appky) čaká ďalej až 5 s. Appka vtedy končí a nemá čo blokovať,
+  a vlákno na pozadí by inak zahodilo snímky z fronty.
+
+Verzia v `AndroidBuilder.cs` stúpne na 0.4.2.
+
+## 2. Monitor: ovládanie GoPro
+
+Nový modul `tools/mapping/gopro.py` používa len štandardnú
+knižnicu (`urllib`, `threading`). Monitor ho zapne voľbou `frilens_monitor.py live --gopro
+[IP]`. Bez `--gopro` sa monitor správa ako doteraz.
+
+**Hľadanie kamery.** Bez IP monitor prejde adresy notebooku, nájde tú v tvare
+`172.2X.1YZ.N` a skúsi `172.2X.1YZ.51`.
+
+**Pri pripojení** (aj po každom znovupripojení):
+
+1. `GET /gopro/camera/control/wired_usb?p=1`.
+2. Nastavenia v tomto poradí cez `GET /gopro/camera/setting?setting=…&option=…`:
+
+   | nastavenie | ID | hodnota |
+   |---|---|---|
+   | pomer strán | 108 | 0 (4:3) |
+   | rozlíšenie | 2 | 4 (2.7K) |
+   | snímky za sekundu | 3 | 5 (60) |
+   | objektív | 121 | 4 (Linear) |
+   | HyperSmooth | 135 | 0 (Off) |
+
+   Odmietnutie (403) vráti povolené hodnoty a monitor ich vypíše. Potom prečíta
+   `/gopro/camera/state` a ak sa niektoré nastavenie nezhoduje, varuje so skutočnou hodnotou.
+   Či kamera povolí Linear spolu so 4:3 a vypnutým HyperSmooth, sa zatiaľ neoverilo.
+3. `GET /gopro/camera/keep_alive` každé 3 s, ako odporúča Open GoPro.
+4. Stav `/gopro/camera/state` každé 2 s: status 10 (nahráva), 70 (batéria v %),
+   54 (voľné miesto v KB) a 6 (prehrieva sa).
+
+**Zapnutie `map`** (`map.on` v `stat` prejde z false na true):
+
+- Monitor si zapamätá zoznam médií (`/gopro/media/list`) a pošle `shutter/start`.
+- Do `gopro.json` zapíše čas telefónu v okamihu žiadosti a v okamihu, keď status 10 prvý raz
+  ukáže nahrávanie.
+- Potom ohlási INFO „GoPro nahráva, kývni“.
+
+Čas telefónu pozná monitor tak, že si pri každej správe z telefónu pamätá rozdiel medzi
+časom telefónu a vlastnými hodinami. Kábel pridá milisekundy a hrubý odhad potrebuje presnosť
+na sekundu.
+
+**Vypnutie `map`** (`map.on` prejde z true na false):
+
+1. Monitor pošle `shutter/stop` a počká, kým status 10 klesne na 0.
+2. Rozdiel nového a zapamätaného zoznamu médií sú súbory tohto prechodu: všetky kapitoly
+   `.MP4`, bez `.LRV` a `.THM`. Dlhé video GoPro delí na kapitoly po približne 4 GB.
+3. Súbory sa sťahujú na pozadí cez `/videos/DCIM/{priečinok}/{súbor}` do
+   `LOGS\<log>-map<n>\gopro\`, najprv ako `.part` a po dokončení sa premenujú. Ich zoznam
+   ide do `gopro.json`.
+
+`pull-logs.ps1` neskôr stiahne prechod z telefónu do toho istého priečinka. `adb pull` obsah
+zlúči a priečinok `gopro\` nechá tak.
+
+```json
+{"camera": "HERO13 Black", "serial": "C3531325298716", "firmware": "H24.01.02.02.00",
+ "settings": {"108": 0, "2": 4, "3": 5, "121": 4, "135": 0},
+ "start_request_phone_s": 812.43, "recording_seen_phone_s": 813.40,
+ "stop_request_phone_s": 2601.10,
+ "files": [{"dir": "100GOPRO", "name": "GX010123.MP4", "size": 4012345678, "downloaded": true}]}
+```
+
+**Vlákno.** Všetky žiadosti na GoPro idú cez jedno vlákno s frontou príkazov a časovým
+limitom 3 s (sťahovanie má vlastný). Príjem z telefónu sa tak nezasekne ani pri odpojenej
+kamere.
+
+**Stav v Rerune.** Do textu stavu pribudne riadok GoPro, napríklad
+`GoPro: nahráva 04:12 · batéria 69 % · 24,8 GB`, `GoPro: sťahuje prechod 2, 3,1 z 14,8 GB`
+alebo `GoPro: nedostupná`.
+
+**Varovania.** Používajú rovnaký mechanizmus ako varovania telefónu: každé sa ohlási raz pri
+prekročení hranice.
+
+| varovanie | kedy |
+|---|---|
+| ERROR „GoPro nenahráva“ | `map` beží a status 10 je 0 dlhšie ako 5 s |
+| ERROR „GoPro nedostupná“ | tri neúspešné žiadosti za sebou |
+| ERROR „sťahovanie z GoPro zlyhalo: …“ | súbory ostali na karte, ich mená sú v `gopro.json` |
+| WARN „GoPro sa prehrieva“ | status 6 |
+| WARN „na GoPro ostáva X GB“ | pod 3 GB |
+| WARN „GoPro batéria X %“ | pod 20 %; USB nabíja, ale slabý port nemusí stačiť |
+
+Keď sťahovanie zlyhá, súbory sa dajú skopírovať z karty ručne do `gopro\` a prevod ich
+nájde podľa mien v `gopro.json`.
+
+**Pri ukončení** monitor pošle `wired_usb?p=0`, aby sa GoPro dala znova ovládať rukou.
+
+**Samotest** pustí falošnú GoPro (`http.server` na 127.0.0.1) a overí tri veci:
+
+- poradie žiadostí pri zapnutí a vypnutí `map`,
+- výber nových súborov z rozdielu zoznamov,
+- varovanie „GoPro nenahráva“.
+
+## 3. Postup prechodu
+
+1. **GoPro:** v nastaveniach USB zvoliť režim GoPro Connect (nie MTP), kábel do notebooku,
+   karta s voľným miestom.
+2. **Monitor:** spustiť `frilens_monitor.py live --gopro`. V stave musí byť „GoPro:
+   pripravená“ a nesmie svietiť varovanie nastavení.
+3. **Štart:** na telefóne zapnúť `map` a počkať na „GoPro nahráva“ vo varovaniach.
+4. **Kývnutie:** postáť na mieste a 3 až 5 s otáčať držiakom tam a späť okolo všetkých osí,
+   od pomalého po rýchle, približne do 90 °/s. Potom skenovať ako doteraz. Varovanie
+   rýchleho otáčania sa počas kývnutia objaví a je očakávané. Kývnutie nesmie byť také
+   prudké, aby ARCore stratil sledovanie.
+5. **Koniec:** znova kývnutie a potom vypnúť `map`.
+6. **Stiahnutie:** počkať na „GoPro: stiahnuté“ a potom spustiť `pull-logs.ps1`.
+
+## 4. Prevod videa: `frilens_gopro.py`
+
+```
+py tools\mapping\frilens_gopro.py <LOGS\frilens-…-mapN>
+```
+
+Výsledok je nový priečinok `frilens-…-mapN-gopro\` vedľa prechodu.
+
+### 4.1 Gyroskop z videa
+
+ffprobe nájde v každej kapitole dátový prúd `gpmd` a dá časy jeho paketov. ffmpeg ho vytiahne
+(`-map 0:<n> -c copy -f rawvideo`). Vlastný parser formátu GPMF (KLV) vyberie `GYRO`
+a vydelí ho hodnotou `SCAL`. Vzorky paketu sa rozložia rovnomerne na jeho trvanie. Kapitoly
+idú za sebou, takže čas kapitoly k začína súčtom dĺžok predošlých.
+
+Výsledkom je čas videa a veľkosť uhlovej rýchlosti v rad/s. Používa sa len veľkosť, takže
+nezáleží na poradí osí GoPro ani na tom, ako je na držiaku natočená. ffmpeg 9.1 je na
+notebooku nainštalovaný cez winget a OpenCV je vo venv. Nič nové sa neinštaluje.
+
+### 4.2 Otáčanie telefónu
+
+Z riadkov `poses.csv` so sledovaním 1 sa spočíta uhlová rýchlosť medzi susednými pózami:
+`2·acos(|q₁·q₂|) / dt`. Medzery dlhšie ako 0,2 s sa nepočítajú.
+
+### 4.3 Zhoda času
+
+Model je `t_telefón = a + b · t_video`. Obe krivky sa prevzorkujú na 100 Hz. Gyroskop sa
+vyhladí na pásmo, ktoré zachytia pózy telefónu (približne 10 Hz). Hrubý odhad `a₀` je
+`recording_seen_phone_s` z `gopro.json`.
+
+1. `a` sa hľadá v rozsahu ±5 s okolo `a₀` normalizovanou krížovou koreláciou cez celý
+   prechod, s `b = 1`.
+2. Spresnenie: okno prvých a okno posledných 30 s (kývnutia) dajú zvlášť `a_začiatok`
+   a `a_koniec` a z ich rozdielu sa vypočíta `b`. Hodiny sa rozchádzajú rádovo o 20 ppm, pri
+   30 minútach asi o 36 ms.
+
+Výsledok sa prijme, keď je korelácia celého prechodu aspoň 0,8 a `b` sa od 1 líši najviac
+o 200 ppm. Inak skript skončí chybou a nič nezapíše. Hranicu 0,8 overí minútový test.
+Výsledok ide do `sync.json` (a, b, korelácie) a do `sync.png`, kde sú obe krivky po
+zarovnaní na kontrolu okom.
+
+### 4.4 Výber snímok
+
+Video sa číta snímok po snímku cez OpenCV. Každý snímok dostane čas telefónu a pózu
+interpoláciou z `poses.csv`: polohu lineárne, rotáciu cez slerp. Snímky mimo sledovania
+alebo v medzere sa preskočia.
+
+Spúšťač je ten istý ako v appke: posun o 30 cm alebo otočenie o 10° od poslednej vybranej
+snímky. Keď je spúšťač splnený, zo snímok nasledujúcich 0,3 s sa vyberie najostrejší podľa
+rozptylu Laplaciánu na zmenšenom obraze, rovnako ako v monitore. Ten sa uloží a jeho póza je
+odvtedy referencia pre spúšťač.
+
+### 4.5 Výstup
+
+Priečinok má ten istý tvar ako prechod z telefónu:
+
+- `NNNNN.jpg` v plnom rozlíšení, JPEG s kvalitou 95. hloc obrázky pri extrakcii zmenšuje na
+  1024 px (`superpoint_aachen`), takže rozlíšenie 2,7K stačí.
+- `frames.csv` s rovnakou hlavičkou. `time_s` je čas telefónu, póza z interpolácie,
+  `fx, fy, cx, cy` sú 0 a `ang_speed_dps` je z telefónu.
+- `capture.json` s `device` „GoPro HERO13 Black“, `camera_configuration` napríklad
+  „2704x2028 60 fps Linear“, `transformation` „None“ a menom zdrojového prechodu.
+- `sync.json` a `sync.png`.
+
+`build` a `localize` ostávajú bez zmeny:
+
+- Nulové `fx` znamená, že `run_sfm` nedá COLMAP-u parametre objektívu. COLMAP si potom pre
+  jednu kameru dopočíta model SIMPLE_RADIAL.
+- Otočenie obrazu GoPro voči kamere Unity zistí `build` rovnako ako pri telefóne
+  (`camera_offset`). GoPro je na držiaku na šírku a telefón na výšku.
+- Mapa z GoPro má v `camera_key` iné zariadenie, takže `localize` jej otočenie nikdy
+  nepoužije pre telefón.
+
+**Samotest:**
+
+- Zo syntetickej trajektórie sa vyrobí gyroskop s posunom 1,234 s a rozchodom hodín
+  30 ppm. Skript musí nájsť oboje s toleranciou 5 ms a 5 ppm.
+- Parser GPMF dostane ručne zložený blok KLV.
+- Výber snímok sa overí na umelej trase.
+
+## 5. Vyhodnotenie
+
+1. **Ten istý prechod, dve mapy:** `build <mapN>` a `build <mapN-gopro>`. Porovná sa podiel
+   zaradených snímok, počet kúskov mapy, počet bodov, chyba zarovnania voči ARCore (poloha
+   aj uhol) a čas výpočtu.
+2. **Druhý prechod telefónom** s presahom, teda väčšinou cez tie isté miestnosti, sa
+   lokalizuje v oboch mapách. Porovná sa podiel nájdených snímok a medián chyby polohy
+   a uhla. To je rozhodujúce číslo: na fakulte bude polohu v mape hľadať telefón a mapa
+   z GoPro je z inej kamery.
+3. Výsledky idú do `docs/` ako doteraz a ku karte spiku.
+
+GoPro sa oplatí, ak jej mapa zaradí aspoň toľko snímok ako mapa z telefónu a telefón sa
+v nej nájde aspoň tak často a tak presne. Inak mapu bude naďalej robiť telefón.
+
+## 6. Minútový test v obývačke
+
+Pred dlhým prechodom sa overí:
+
+- monitor GoPro nájde a nastavenia sedia, alebo je jasné, čo kamera odmietla;
+- `map` zapnutím spustí nahrávanie, vypnutím ho zastaví a video sa stiahne do `gopro\`;
+- `poses.csv` má 25 až 30 riadkov za sekundu a časy nadväzujú na `frames.csv`;
+- `frilens_gopro.py` nájde posun s koreláciou aspoň 0,8 a `sync.png` sedí na oko;
+- `build` postaví mapu z `mapN-gopro`;
+- zmeria sa rýchlosť sťahovania z GoPro, aby bolo jasné, ako dlho sa bude čakať po dlhom
+  prechode.
+
+## Riziká
+
+| riziko | čo s ním |
+|---|---|
+| kamera nepovolí Linear + 4:3 + HyperSmooth Off | monitor to povie pri štarte; náhrada je 16:9 |
+| gyroskop a obraz videa majú voči sebe malý posun | prejaví sa ako chyba zarovnania mapy z GoPro; `localize` už odhaduje oneskorenie, takže sa dá zmerať |
+| ARCore pri kývnutí stratí sledovanie | medzery sa preskočia; kývnutie má byť mierne |
+| rolling shutter bez HyperSmooth | pri 60 fps je krátky; výber najostrejšieho snímku ho pri otáčaní zmierni |
+| GoPro sa na držiaku počas 30 minút prehreje | monitor sleduje status 6 |
+| veľké video | asi 60 Mb/s, čiže okolo 13 GB za 30 minút; na karte je 24,8 GB |
+
+## Mimo rozsahu
+
+- kalibrácia objektívu GoPro šachovnicou, keďže parametre dopočíta COLMAP;
+- vzdialenosť medzi objektívmi na držiaku;
+- spojenie mapy z telefónu a z GoPro do jednej mapy (karta *frilens_map.py build
+  z viacerých prechodov*);
+- ovládanie GoPro cez Wi-Fi alebo Bluetooth.
+
+## Dotknuté súbory
+
+| súbor | zmena |
+|---|---|
+| `Assets/_Game/Scripts/Runtime/MappingCapture.cs` | `poses.csv`, kontrola miesta, ukončenie bez blokovania |
+| `Assets/_Game/Editor/AndroidBuilder.cs` | verzia 0.4.2 |
+| `tools/mapping/gopro.py` | nový: klient Open GoPro a vlákno |
+| `tools/mapping/frilens_monitor.py` | `--gopro`, riadok stavu, varovania, `gopro.json` |
+| `tools/mapping/frilens_gopro.py` | nový: gyroskop, zhoda času, výber snímok, výstup |
+| `tools/mapping/README.md`, `CHANGELOG.md` | postup prechodu s GoPro, záznam zmien |
