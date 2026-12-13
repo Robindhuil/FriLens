@@ -467,6 +467,14 @@ def check_coverage(check):
     col, row = c.pixel(0.1, 2.1, corner)  # 2.0 would sit exactly on a cell edge
     check("pokrytie: tá bunka je v obrázku zelená",
           tuple(int(v) for v in image[int(row), int(col)]) == COLORS[3])
+    c2 = Coverage()
+    c2.add_view(0.0, 0.0, 0.0, 1.0)
+    cells, n1, n2, n3 = c2.stats()
+    check("pokrytie: z jedného pohľadu sú všetky bunky červené", cells > 0 and n1 == cells)
+    c2.add_view(0.0, 4.0, 0.0, -1.0)
+    cells, n1, n2, n3 = c2.stats()
+    check("pokrytie: súčty sedia", n1 + n2 + n3 == cells and n2 > 0
+          and len(c2.cells()) == cells)
 
 
 def levels(found):

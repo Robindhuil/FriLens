@@ -52,6 +52,15 @@ class Coverage:
         """How many different sectors the cell holding (x, z) was seen from."""
         return bin(self.masks.get(self._key(x, z), 0)).count("1")
 
+    def cells(self):
+        """(ix, iz, sectors seen) for every cell seen at least once."""
+        return [(ix, iz, bin(mask).count("1")) for (ix, iz), mask in self.masks.items()]
+
+    def stats(self):
+        """(cells seen, from 1 direction, from 2, from 3 or more)."""
+        counts = [min(n, 3) for *_, n in self.cells()]
+        return len(counts), counts.count(1), counts.count(2), counts.count(3)
+
     def image(self):
         """RGB picture of the grid with +z up, and the world (x, z) of its top-left corner."""
         if not self.masks:
