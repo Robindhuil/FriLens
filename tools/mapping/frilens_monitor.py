@@ -33,6 +33,7 @@ sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 from frilens_eval import jump_events, read_log  # noqa: E402  (tools/frilens_eval.py)
 from protocol import PORT, Reader, encode  # noqa: E402
 from view_coverage import COLORS, Coverage  # noqa: E402
+from monitor_passes import PassTracker, status_markdown, write_summary  # noqa: E402
 
 
 # --- orientation -------------------------------------------------------------------
@@ -507,6 +508,53 @@ LOG_HEADER = ("time_s,mode,session_state,not_tracking_reason,cam_x,cam_y,cam_z,c
               "marker,event")
 
 
+def check_passes(check):
+    p = PassTracker("frilens-test")
+    check("prechody: vypnuté mapovanie nič", p.stat(0.0, {"map": {"on": False, "n": 0}}) is None)
+    check("prechody: zapnutie nič nevráti", p.stat(1.0, {"bat": 0.8, "map": {"on": True, "n": 1}}) is None)
+    for i in range(11):  # 1 m forward in 10 steps, then a 2 s loss, then a jump that is not walking
+        p.pose(1.0 + 0.1 * i, (0.0, 1.4, 0.1 * i), True)
+    p.pose(2.2, (0.0, 1.4, 1.0), False)
+    p.pose(4.2, (0.0, 1.4, 1.0), True)
+    p.pose(4.3, (0.0, 1.4, 3.0), True)
+    p.snap(0.0, 0.0, 0.0, 1.0)
+    p.alert("skok 2.00 m za 0.10 s")
+    p.alert("rozmazané, ostrosť 5 pod prahom 10")
+    p.cable(2.5)
+    p.stat(5.0, {"bat": 0.75, "temp": 33.0, "free": 4.5e9, "fps": 30.0,
+                 "map": {"on": True, "n": 1, "saved": 10, "failed": 0}})
+    s = p.stat(6.0, {"bat": 0.74, "temp": 32.0, "fps": 29.0,
+                     "map": {"on": False, "n": 1, "saved": 12, "failed": 1}})
+    check("prechody: vypnutie vráti súhrn", s is not None and s["prechod"] == 1)
+    check("prechody: snímky z poslednej správy", s["snimky"] == 12 and s["zlyhane"] == 1)
+    check("prechody: dráha bez skoku", abs(s["draha_m"] - 1.0) < 1e-6)
+    check("prechody: strata a naslepo", s["straty"] == 1 and s["naslepo_s"] == 2.0)
+    check("prechody: varovania", s["skoky"] == 1 and s["rozmazane"] == 1 and s["kabel_s"] == 2.5)
+    check("prechody: telefón", (s["bateria_zac"], s["bateria_kon"], s["teplota_max"], s["miesto_kon_gb"],
+                                s["fps_median"]) == (80, 74, 33.0, 4.5, 29.5))
+    check("prechody: pokrytie", s["bunky"] > 0 and s["cervene_pct"] == 100.0)
+    p.stat(7.0, {"map": {"on": True, "n": 2}})
+    s2 = p.stat(8.0, {"map": {"on": True, "n": 3}})
+    check("prechody: nové číslo uzavrie starý", s2 is not None and s2["prechod"] == 2
+          and p.current["prechod"] == 3)
+
+    directory = tempfile.mkdtemp(prefix="frilens-passes-")
+    write_summary(directory, s)
+    write_summary(directory, s2)
+    with open(os.path.join(directory, "prechody.csv"), encoding="utf-8") as handle:
+        rows = handle.read().splitlines()
+    check("súhrn: hlavička a dva riadky", len(rows) == 3 and rows[0].startswith("log,prechod,"))
+    check("súhrn: md a json", os.path.exists(os.path.join(directory, "frilens-test-map1-monitor.md"))
+          and os.path.exists(os.path.join(directory, "frilens-test-map1-monitor.json")))
+
+    text = status_markdown({"mapping": True, "pass_n": 2, "pass_s": 192, "saved": 184, "failed": 0,
+                            "queue": 1, "coverage": (10, 2, 3, 5), "walked": 38.4,
+                            "tracking": "Tracking", "bat": 0.64, "chg": True, "fps": 30.0, "ang": 22.0})
+    check("stav: hlavička a pokrytie", text.startswith("## MAPUJE · prechod 2 · 03:12")
+          and "50 % zelených" in text and "batéria 64 % (nabíja)" in text)
+    check("stav: nemapuje", status_markdown({"coverage": (0, 0, 0, 0)}).startswith("## NEMAPUJE"))
+
+
 def check_replay(check):
     directory = tempfile.mkdtemp(prefix="frilens-monitor-")
     path = os.path.join(directory, "frilens-20990101-000000.csv")
@@ -554,7 +602,8 @@ def check_live(check):
     check("živé: pokrytie má bunky", len(scene.coverage.masks) > 0)
 
 
-SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_replay,
+SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_passes,
+             check_replay,
              check_live)
 
 
