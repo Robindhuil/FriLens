@@ -16,6 +16,23 @@ z ktorého sú aj všetky doterajšie merania. Na ňom ARCore beží, takže pri
 odpadá. MIUI bez SIM karty nepovolí „Inštalovať cez USB“; FriLens sa preto inštaluje z APK
 nahraného do telefónu (`adb push`) a otvoreného v správcovi súborov.
 
+### Podmienky: výsledky sú pesimistické pre hardvér a svetlo
+
+- **Šošovka hlavnej kamery je poškodená**: na obraze sú šmuhy, ktoré sa nedajú utrieť. Znižujú
+  kontrast, rozptyľujú svetlo a sú na tom istom mieste každého záberu.
+- Redmi Note 10 Pro je **lacný, starší telefón** so slabším senzorom (viac šumu pri slabom svetle).
+- Oba prechody boli **v noci pri umelom svetle**: medián ostrosti snímok 31, na konci
+  `InsufficientLight`.
+
+Všetko z toho zhoršuje lokalizáciu aj samotné sledovanie ARCore, teda aj **referenciu**, s ktorou
+sa lokalizácia porovnáva. Lepší telefón a denné svetlo by mali výsledky zlepšiť, nie zhoršiť.
+Pre prostredie to ale spodná hranica nie je: obývačka je malá a plná textúry, chodby fakulty
+sú dlhé, holé a opakujúce sa.
+
+Vplyv sa oddelí po jednom faktore: ten istý telefón cez deň (svetlo), potom lepší telefón
+v tej istej obývačke (kamera), až potom fakulta. Čísla z rôznych telefónov sa nemiešajú
+([ADR 011](decisions/011-vymena-testovacieho-telefonu.md)).
+
 ## `build`: všetky kritériá prešli
 
 | čo | hodnota | hranica | |
