@@ -27,6 +27,14 @@ Opravy mapovacieho režimu po prvom prechode doma
   súradníc ARCore a druhý prechod v tom istom logu by potom nebol v súradniciach prvého.
 - Plná fronta zápisu snímok snímku zahodí (`failed`) namiesto toho, aby zastavila hlavné vlákno.
 
+### Added
+
+- **Stav telefónu do monitora** raz za sekundu (správa `stat`): batéria a nabíjanie, teplota
+  batérie, tepelný stav Androidu, voľné miesto, fps, číslo prechodu a uložené, zlyhané
+  a čakajúce snímky. Monitor z nich kreslí stav a grafy, varuje pri slabej batérii, prehrievaní,
+  málo mieste a zlyhaných snímkach a po každom prechode zapíše súhrn
+  ([návrh vývojárskeho GUI](docs/2026-12-13-navrh-vyvojarskeho-gui.md)).
+
 ### Changed
 
 - Snímka sa neurobí pri otáčaní nad **30 °/s** (bolo 60): väčšina snímok vznikala pri

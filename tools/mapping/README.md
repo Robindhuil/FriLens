@@ -44,9 +44,16 @@ powershell -ExecutionPolicy Bypass -File tools\mapping\setup.ps1 -MonitorOnly
 
 ## Monitor
 
-Kreslí mapovací prechod v Rerune: trasu, body ARCore, pokrytie podľa toho, z koľkých smerov
-bolo miesto vidieť, náhľad kamery a varovania. Čo presne a prečo, je v
+Kreslí mapovací prechod v Rerune a po každom prechode zapíše jeho súhrn. Čo presne a prečo, je
+v [návrhu vývojárskeho GUI](../../docs/2026-12-13-navrh-vyvojarskeho-gui.md) a v
 [návrhu domáceho testu](../../docs/2026-12-12-navrh-domaceho-testu-mapovania.md#monitor).
+
+- **Karta Skenovanie:** 3D (trasa, body ARCore, telefón), **pôdorys** zhora (pokrytie po bunkách
+  0,5 m: červená 1 smer, žltá 2, zelená 3 a viac; trasa, snímky, telefón s kužeľom pohľadu,
+  mriežka 1 m), **stav** (mapuje/nemapuje, snímky, pokrytie v %, dráha, sledovanie, kábel,
+  batéria, teplota, miesto, fps, otáčanie, ostrosť), kamera a varovania.
+- **Karta Telefón:** grafy batérie, teploty, voľného miesta, fps, otáčania (s hranicou 30 °/s)
+  a ostrosti.
 
 ```powershell
 $py = "$env:USERPROFILE\frilens-venv\Scripts\python.exe"
@@ -57,16 +64,28 @@ $py = "$env:USERPROFILE\frilens-venv\Scripts\python.exe"
 ```
 
 `live` počúva na `127.0.0.1:47800` a každé 3 s obnovuje `adb reverse`, takže kábel sa dá
-vytiahnuť a zapojiť znova. Záznam ide do `Documents\Robin\unity\frilens\logs\monitor-….rrd`,
-pri `replay` vedľa logu. Formát správ z telefónu je opísaný v [`protocol.py`](protocol.py).
+vytiahnuť a zapojiť znova. Každá relácia appky (log z telefónu) má vlastnú nahrávku
+`Documents\Robin\unity\frilens\logs\monitor-<log>.rrd`; pri `replay` ide záznam vedľa logu.
+Formát správ z telefónu je opísaný v [`protocol.py`](protocol.py), stav telefónu prichádza ako
+`stat` raz za sekundu (od FriLens 0.4.1).
+
+**Súhrn prechodu:** keď sa vo FriLens vypne `map` (alebo sa ukončí monitor), vznikne
+`<log>-map<N>-monitor.md` a `.json` a pribudne riadok do `logs\prechody.csv`, spoločnej tabuľky
+všetkých prechodov (trvanie, snímky, dráha, pokrytie v %, straty, skoky, varovania, výpadky
+kábla, batéria, teplota, miesto, fps). Výpočet je v [`monitor_passes.py`](monitor_passes.py).
 
 | varovanie | kedy |
 |---|---|
 | strata sledovania | ARCore nehlási `Tracking` |
 | skok | póza sa medzi dvoma správami (≤ 0,25 s) posunie o viac než 0,3 m |
 | rýchle otáčanie | nad 60°/s dlhšie než 1 s |
-| rozmazané | ostrosť náhľadu pod `--blur` (predvolene 50, nastaviť podľa prvého behu) |
+| rozmazané | ostrosť náhľadu pod `--blur` (predvolene 10, náhľad má 480 px) |
 | kábel | 2 s bez dát |
+| batéria | pod 15 % a nenabíja sa |
+| prehrievanie | tepelný stav Androidu 3 (vážny) a viac |
+| miesto | na telefóne pod 1 GB |
+| zápis nestíha | vo fronte viac než 10 snímok |
+| zlyhané snímky | pribudli zlyhané snímky |
 
 **Viewer beží na porte 9877**, nie na predvolenom 9876 Rerunu. Port 9876 má na `127.0.0.1`
 obsadený MCP doplnok Blendera, a kým je Blender otvorený, klient by sa rozprával s ním
