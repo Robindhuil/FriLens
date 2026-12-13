@@ -8,6 +8,26 @@ miesto, kde sa mení.
 Nový build: zdvihnúť `Version` aj `VersionCode`, dopísať riadok sem, spustiť
 `FriLens > Build Android <verzia>`.
 
+## [0.4.2-alpha] — nevydané
+
+GoPro HERO13 ako druhá kamera pri mapovaní ([návrh](docs/2026-12-13-navrh-gopro.md)).
+
+### Added
+
+- `poses.csv` v priečinku prechodu: póza ARCore z každého snímku (asi 30 za sekundu), na tých
+  istých hodinách a s tým istým posunom o snímok ako `frames.csv`. Slúži na zhodu času
+  s GoPro a na pózy jej snímok.
+
+### Changed
+
+- `map-start` sa pod 1 GB voľného miesta na telefóne odmietne (`map-unavailable; free …`).
+- `map-start` počas dopisovania predošlého prechodu sa odmietne (`map-busy`).
+
+### Fixed
+
+- Vypnutie `map` už nezastaví AR až na 5 s, kým sa dopíšu snímky z fronty. `map-stop` sa
+  zapíše, keď je zápis naozaj hotový.
+
 ## [0.4.1-alpha] — nevydané
 
 Opravy mapovacieho režimu po prvom prechode doma
