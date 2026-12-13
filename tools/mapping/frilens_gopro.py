@@ -22,9 +22,12 @@ import numpy as np
 from gopro import chapter_key
 
 HZ = 100.0              # the grid both rotation rates are resampled to
-SMOOTH_S = 0.1          # box filter: the phone's poses come at 25–30 Hz, the gyro at 200
+SMOOTH_S = 0.2          # box filter: the phone's poses come at 25–30 Hz, the gyro at 200 (0.1 s: 0.88, 0.2 s: 0.92 on the first pass)
 SEARCH_S = 5.0          # around the time the monitor saw the GoPro start
-EDGE_S = 30.0           # the wiggles at the start and at the end
+EDGE_S = 30.0           # what sync.png shows of the start and the end
+WINDOW_S, WINDOW_STEP_S = 30.0, 15.0   # local offsets along the pass, for the drift of the clocks
+WINDOW_MIN = 0.85       # a window counts only when it matches this well
+MAX_RATE = 10.0         # rad/s; faster "turns" are ARCore relocalising, not the hand (first pass: 74 rad/s)
 MAX_GAP_S = 0.2
 MIN_CORRELATION = 0.8   # to be checked on the one-minute test
 MAX_DRIFT = 200e-6
@@ -100,11 +103,14 @@ def read_poses(path):
 
 
 def phone_rate(t, ok, q):
-    """(time, rotation rate rad/s) between neighbouring tracked poses at most MAX_GAP_S apart."""
+    """(time, rotation rate rad/s) between neighbouring tracked poses at most MAX_GAP_S apart,
+    without the jumps of ARCore faster than MAX_RATE."""
     dt = np.diff(t)
-    good = ok[1:] & ok[:-1] & (dt > 0) & (dt <= MAX_GAP_S)
     angle = 2 * np.arccos(np.abs(np.sum(q[1:] * q[:-1], axis=1)).clip(0, 1))
-    return ((t[1:] + t[:-1]) / 2)[good], (angle / np.where(dt > 0, dt, 1))[good]
+    rate = angle / np.where(dt > 0, dt, 1)
+    good = ok[1:] & ok[:-1] & (dt > 0) & (dt <= MAX_GAP_S) & (rate <= MAX_RATE)
+    return ((t[1:] + t[:-1]) / 2)[good], rate[good]
+
 
 def on_grid(t, v, start, end):
     """v resampled at HZ from start to end and box-smoothed; NaN where samples are MAX_GAP_S apart."""
@@ -153,20 +159,23 @@ def best_shift(g, g0, p, p0, center, span):
 
 def synchronise(tg, rg, tp, rp, a0):
     """t_phone = a + b · t_video from the gyro (tg, rg) and the phone (tp, rp); a0 is a guess
-    within SEARCH_S. Returns a, b, the correlation over the pass and those of the two edges."""
+    within SEARCH_S. Returns a, b, the correlation over the pass and the windows
+    [(video time, offset, correlation)] the drift of the clocks was fitted to."""
     gv, g = on_grid(tg, rg, tg[0], tg[-1])
     pv, p = on_grid(tp, rp, tp[0], tp[-1])
     a, score = best_shift(g, gv[0], p, pv[0], a0, SEARCH_S)
-    if gv[-1] - gv[0] < 3 * EDGE_S:  # too short for the clocks to drift apart measurably
-        return a, 1.0, score, (score, score)
-    edges = []
-    for lo in (0, len(g) - int(EDGE_S * HZ)):
-        part = slice(lo, lo + int(EDGE_S * HZ))
-        shift, s = best_shift(g[part], gv[lo], p, pv[0], a, 0.2)
-        edges.append((gv[lo] + EDGE_S / 2, shift, s))
-    (t1, o1, s1), (t2, o2, s2) = edges
-    drift = (o2 - o1) / (t2 - t1)
-    return o1 - drift * t1, 1 + drift, score, (s1, s2)
+    size, step = int(WINDOW_S * HZ), int(WINDOW_STEP_S * HZ)
+    windows = []
+    for lo in range(0, len(g) - size + 1, step):
+        shift, s = best_shift(g[lo:lo + size], gv[lo], p, pv[0], a, 0.2)
+        if s >= WINDOW_MIN:
+            windows.append((float(gv[lo]) + WINDOW_S / 2, shift, s))
+    # Only well-matched windows: where the phone stuttered (first pass: 3–7 poses/s when hot)
+    # the offset came out 100–190 ms off. The two edges alone gave anything from −26 to −97 ppm.
+    if len(windows) < 3 or windows[-1][0] - windows[0][0] < 2 * WINDOW_S:
+        return a, 1.0, score, windows  # too short for the clocks to drift apart measurably
+    drift, base = np.polyfit([w[0] for w in windows], [w[1] for w in windows], 1)
+    return float(base), 1 + float(drift), score, windows
 
 def slerp(q1, q2, u):
     d = float(np.dot(q1, q2))
@@ -221,15 +230,16 @@ def video_info(path):
     return int(v["nb_frames"]), num / den, int(v["width"]), int(v["height"])
 
 
-def candidates(chapters, starts, a, b, poses, tg, rg):
-    """(phone time, position, rotation, (chapter, frame, gyro rate)) of every frame that has a pose.
+def candidates(chapters, starts, a, b, poses, tg, rg, span=(-math.inf, math.inf)):
+    """(phone time, position, rotation, (chapter, frame, gyro rate)) of every frame within the
+    video-time span that has a pose.
     At 1/100 s the blur comes from turning (walking moves 5 mm), so the gyro scores the frames
     without decoding them: OpenCV decoded this 2.7K HEVC at 20 fps, two hours for 30 minutes."""
     for c, (path, start) in enumerate(zip(chapters, starts)):
         count, fps, _, _ = video_info(path)
         video_t = start + np.arange(count) / fps
         for i, (tv, rate) in enumerate(zip(video_t, np.interp(video_t, tg, rg))):
-            pose = pose_at(a + b * tv, poses)
+            pose = pose_at(a + b * tv, poses) if span[0] <= tv <= span[1] else None
             if pose is not None:
                 yield a + b * tv, pose[0], pose[1], (c, i, float(rate))
 
@@ -297,22 +307,31 @@ def convert(folder):
     tg, rg, starts = video_gyro(chapters)
     tp, rp = phone_rate(poses[0], poses[1], poses[3])
     a0 = info.get("recording_seen_phone_s") or info.get("start_request_phone_s")
-    a, b, score, edges = synchronise(tg, rg, tp, rp, a0)
+    a, b, score, windows = synchronise(tg, rg, tp, rp, a0)
 
     out = folder.parent / f"{folder.name}-gopro"
     out.mkdir(exist_ok=True)
-    sync = {"a": a, "b": b, "drift_ppm": (b - 1) * 1e6, "correlation": score, "edge_correlations": list(edges),
-            "a0": a0, "chapters": [p.name for p in chapters]}
+    spread = float(np.std([w[1] - (a + (b - 1) * w[0]) for w in windows])) if windows else None
+    sync = {"a": a, "b": b, "drift_ppm": (b - 1) * 1e6, "correlation": score, "a0": a0,
+            "windows": [list(w) for w in windows], "window_spread_s": spread,
+            "chapters": [p.name for p in chapters]}
     (out / "sync.json").write_text(json.dumps(sync, indent=2), encoding="utf-8")
     plot_sync(out / "sync.png", tg, rg, tp, rp, a, b)
-    print(f"zhoda času: posun {a - a0:+.3f} s od odhadu monitora, rozchod {(b - 1) * 1e6:+.1f} ppm, "
-          f"korelácia {score:.2f} (začiatok {edges[0]:.2f}, koniec {edges[1]:.2f})", flush=True)
+    print(f"zhoda času: posun {a - a0:+.3f} s od odhadu monitora, korelácia {score:.2f}, rozchod "
+          f"{(b - 1) * 1e6:+.1f} ppm z {len(windows)} okien"
+          + (f" (rozptyl {spread * 1000:.1f} ms)" if spread is not None else ""), flush=True)
     if score < MIN_CORRELATION or abs(b - 1) > MAX_DRIFT:
         print(f"CHYBA  zhoda času neprešla (korelácia ≥ {MIN_CORRELATION}, rozchod ≤ {MAX_DRIFT * 1e6:.0f} ppm); "
               f"pozri {out / 'sync.png'}")
         return 1
 
-    chosen = list(choose(candidates(chapters, starts, a, b, poses, tg, rg), lambda payload: -payload[2]))
+    # The phone's clock is Unity's Time.time, which counts at most 1/3 s for a frame: after the
+    # app stutters longer, the offset jumps (first pass: +100 to +190 ms). Only the span the
+    # well-matched windows cover is used.
+    span = (windows[0][0] - WINDOW_S / 2, windows[-1][0] + WINDOW_S / 2) if windows else (tg[0], tg[-1])
+    if span[1] - span[0] < tg[-1] - tg[0] - 1:
+        print(f"snímky len z {span[0]:.0f}–{span[1]:.0f} s videa (z {tg[-1]:.0f} s): mimo nesedí zhoda času", flush=True)
+    chosen = list(choose(candidates(chapters, starts, a, b, poses, tg, rg, span), lambda payload: -payload[2]))
     print(f"vybraných {len(chosen)} snímok, ťahám ich z videa (kapitol: {len(chapters)})", flush=True)
     count = 0
     with open(out / "frames.csv", "w", encoding="utf-8", newline="") as handle:
@@ -372,6 +391,10 @@ def check_phone_rate(check):
     ok[30] = False
     _, rate = phone_rate(t, ok, q)
     check("telefón: 0,5 rad/s, páry so stratou vynechané", len(rate) == len(t) - 3 and np.allclose(rate, 0.5, atol=1e-6))
+    jumped = q.copy()
+    jumped[40] = [0.0, math.sin(0.25 * t[40] + 0.5), 0.0, math.cos(0.25 * t[40] + 0.5)]  # 1 rad in one frame
+    _, rate = phone_rate(t, np.ones(len(t), bool), jumped)
+    check("telefón: skok ARCore nad 10 rad/s vynechaný", len(rate) == len(t) - 3 and rate.max() < 1.0)
 
 
 def check_sync(check):
@@ -386,9 +409,10 @@ def check_sync(check):
     rg = rate(a_true + b_true * tg) + rng.normal(0, 0.02, len(tg))
     tp = np.sort(rng.uniform(a_true - 5, a_true + 1805, 1810 * 30))
     rp = rate(tp) + rng.normal(0, 0.02, len(tp))
-    a, b, score, edges = synchronise(tg, rg, tp, rp, a_true + 0.7)
-    check(f"zhoda času: posun {a - a_true:+.4f} s, rozchod {(b - 1) * 1e6:.1f} ppm, korelácia {score:.2f}",
-          abs(a - a_true) < 0.005 and abs((b - 1) - 30e-6) < 5e-6 and score > 0.9 and min(edges) > 0.9)
+    a, b, score, windows = synchronise(tg, rg, tp, rp, a_true + 0.7)
+    check(f"zhoda času: posun {a - a_true:+.4f} s, rozchod {(b - 1) * 1e6:.1f} ppm z {len(windows)} okien, "
+          f"korelácia {score:.2f}", abs(a - a_true) < 0.005 and abs((b - 1) - 30e-6) < 5e-6 and score > 0.9
+          and len(windows) > 100)
 
 
 def check_choose(check):

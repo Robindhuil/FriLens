@@ -271,21 +271,30 @@ Z riadkov `poses.csv` so sledovaním 1 sa spočíta uhlová rýchlosť medzi sus
 
 ### 4.3 Zhoda času
 
-Model je `t_telefón = a + b · t_video`. Obe krivky sa prevzorkujú na 100 Hz. Gyroskop sa
-vyhladí na pásmo, ktoré zachytia pózy telefónu (približne 10 Hz). Hrubý odhad `a₀` je
-`recording_seen_phone_s` z `gopro.json`.
+Model je `t_telefón = a + b · t_video`. Obe krivky sa prevzorkujú na 100 Hz a vyhladia oknom
+0,2 s. Hrubý odhad `a₀` je `recording_seen_phone_s` z `gopro.json`.
+
+Z otáčania telefónu sa vyradia skoky nad 10 rad/s. Ruka sa tak rýchlo neotáča; sú to skoky
+ARCore pri obnovení sledovania. Prvý prechod ich mal 74 a 20 rad/s a korelácia s nimi vyšla
+0,47, bez nich 0,92.
 
 1. `a` sa hľadá v rozsahu ±5 s okolo `a₀` normalizovanou krížovou koreláciou cez celý
    prechod, s `b = 1`.
-2. Spresnenie: okno prvých a okno posledných 30 s (kývnutia) dajú zvlášť `a_začiatok`
-   a `a_koniec` a z ich rozdielu sa vypočíta `b`. Hodiny sa rozchádzajú rádovo o 20 ppm, pri
-   30 minútach asi o 36 ms.
+2. Rozchod hodín `b` sa určí z okien po 30 s s krokom 15 s po celom prechode. Každé okno dá
+   vlastný posun a počítajú sa len okná so zhodou aspoň 0,85. Cez ich posuny sa preloží
+   priamka. Pri menej než troch oknách alebo kratšom rozsahu ako 60 s ostane `b = 1`.
+   Pôvodne mali `b` určiť len okraje s kývnutiami. Na prvom prechode to dalo podľa
+   vyhladenia čokoľvek od −26 do −97 ppm, lebo koncové okno padlo do úseku, kde sa appka
+   zasekávala.
+3. Snímky sa vyberajú len z úseku videa, ktorý dobré okná pokrývajú. Hodiny telefónu
+   (`Time.time` v Unity) totiž pri zaseknutí dlhšom ako 1/3 s zastanú (Maximum Allowed
+   Timestep) a posun potom skočí. Na prvom prechode bolo 22 medzier presne 333,3 ms a okná
+   po nich ukázali posun o 100 až 190 ms. Oprava patrí do appky.
 
 Výsledok sa prijme, keď je korelácia celého prechodu aspoň 0,8 a `b` sa od 1 líši najviac
 o 200 ppm. Inak skript skončí chybou a zapíše len `sync.json` a `sync.png`, aby bolo vidno
-prečo. Hranicu 0,8 overí minútový test.
-Výsledok ide do `sync.json` (a, b, korelácie) a do `sync.png`, kde sú obe krivky po
-zarovnaní na kontrolu okom.
+prečo. `sync.json` obsahuje a, b, koreláciu a všetky použité okná. V `sync.png` sú obe
+krivky po zarovnaní na kontrolu okom.
 
 ### 4.4 Výber snímok
 
@@ -340,6 +349,7 @@ Priečinok má ten istý tvar ako prechod z telefónu:
 
 - Zo syntetickej trajektórie sa vyrobí gyroskop s posunom 1,234 s a rozchodom hodín
   30 ppm. Skript musí nájsť oboje s toleranciou 5 ms a 5 ppm.
+- Skok ARCore nad 10 rad/s sa z otáčania telefónu vyradí.
 - Parser GPMF dostane ručne zložený blok KLV.
 - Výber snímok sa overí na umelej trase a výraz pre ffmpeg na troch snímkach.
 
