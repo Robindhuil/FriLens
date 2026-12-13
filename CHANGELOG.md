@@ -22,6 +22,10 @@ Opravy mapovacieho režimu po prvom prechode doma
   Obraz sa teraz získa v jednom snímku a póza sa k nemu prečíta v nasledujúcom.
 - Prvá snímka po zapnutí `map` mala pózu (0, 0, 0): snímkuje sa až 0,5 s po obnovení sledovania.
 - `capture.json` uvádza vybrané rozlíšenie kamery namiesto `unknown`.
+- **Rozlíšenie kamery sa nastaví len raz za beh appky.** `currentConfiguration` na ARCore vracia
+  null, takže každé zapnutie `map` ho nastavovalo znova; reštart kamery môže posunúť počiatok
+  súradníc ARCore a druhý prechod v tom istom logu by potom nebol v súradniciach prvého.
+- Plná fronta zápisu snímok snímku zahodí (`failed`) namiesto toho, aby zastavila hlavné vlákno.
 
 ### Changed
 

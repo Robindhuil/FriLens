@@ -68,6 +68,7 @@ namespace FriLens
         XRCameraIntrinsics m_PendingIntrinsics;
         int m_Saved;
         int m_Failed;
+        string m_ConfigurationName;
 
         public bool IsCapturing { get; private set; }
 
@@ -219,18 +220,17 @@ namespace FriLens
                 {
                     try
                     {
-                        if (status == XRCpuImage.AsyncConversionStatus.Ready && !jobs.IsAddingCompleted)
-                        {
-                            jobs.Add(new Job
+                        // TryAdd, not Add: this callback runs on the main thread, and a full queue
+                        // (the writer behind by 32 JPEGs) must drop a snapshot, not freeze AR.
+                        var queued = status == XRCpuImage.AsyncConversionStatus.Ready
+                            && !jobs.IsAddingCompleted
+                            && jobs.TryAdd(new Job
                             {
                                 Index = index, Row = row, Rgb = data.ToArray(),
                                 Width = used.outputDimensions.x, Height = used.outputDimensions.y
                             });
-                        }
-                        else
-                        {
+                        if (!queued)
                             Interlocked.Increment(ref m_Failed);
-                        }
                     }
                     catch (InvalidOperationException)
                     {
@@ -270,6 +270,12 @@ namespace FriLens
 
         string SelectResolution()
         {
+            // Once per app run. currentConfiguration reads back null on ARCore, so comparing with it
+            // set the configuration again on every map-start; a change restarts the camera and can
+            // reset ARCore's origin, which would put map2 in other coordinates than map1 of the same log.
+            if (m_ConfigurationName != null)
+                return m_ConfigurationName;
+
             XRCameraConfiguration? best = null;
             try
             {
@@ -294,9 +300,10 @@ namespace FriLens
             // currentConfiguration reads back null until ARCore applies the change on a later
             // frame, so the requested one is what gets reported.
             var chosen = best ?? m_CameraManager.currentConfiguration;
-            return chosen.HasValue
+            m_ConfigurationName = chosen.HasValue
                 ? $"{chosen.Value.resolution.x}x{chosen.Value.resolution.y}"
                 : "unknown";
+            return m_ConfigurationName;
         }
 
         string CaptureInfo(string configuration)
