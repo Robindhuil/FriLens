@@ -327,7 +327,12 @@ Vybrané snímky sa z každej kapitoly vytiahnu jedným behom ffmpeg na graficke
 
 Priečinok má ten istý tvar ako prechod z telefónu:
 
-- `NNNNN.jpg` v plnom rozlíšení, JPEG s kvalitou 95. hloc obrázky pri extrakcii zmenšuje na
+- `NNNNN.jpg` v plnom rozlíšení, JPEG s kvalitou 95, **otočené o 90° proti smeru hodín**.
+  Telefón na výšku ukladá snímky otočené o 90° (`camera_roll` ≈ 90°) a SuperPoint ani
+  LightGlue nie sú voči otočeniu odolné. Na prvom prechode mala snímka telefónu so snímkou
+  GoPro z toho istého okamihu medián 21 zhôd, s otočenou 591. Telefón sa v mape z neotočených
+  snímok našiel v 10 % snímok, v mape z otočených v 83 %. Otočenie platí pre držiak s GoPro
+  na ležato a telefónom na výšku. hloc obrázky pri extrakcii zmenšuje na
   1024 px (`superpoint_aachen`), takže rozlíšenie 2,7K stačí.
 - `frames.csv` s rovnakou hlavičkou. `time_s` je čas telefónu, póza z interpolácie,
   `fx, fy, cx, cy` sú 0 a `ang_speed_dps` je rýchlosť otáčania GoPro podľa gyroskopu

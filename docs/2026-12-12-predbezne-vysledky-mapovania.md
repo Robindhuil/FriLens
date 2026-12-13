@@ -1,6 +1,6 @@
 # Predbežné výsledky: prvý mapovací prechod doma
 
-**Verzia:** 0.4.0-alpha a 0.4.1-alpha · **Dátum:** 2026-12-12 a 13 · **Zariadenie:** Xiaomi Redmi
+**Verzia:** 0.4.0-alpha až 0.4.2-alpha · **Dátum:** 2026-12-12 a 13 · **Zariadenie:** Xiaomi Redmi
 Note 10 Pro (M2101K6G, `sweet`), Android 11, ARCore 1.56 · **Stav:** nočný beh (0.4.0) mal chybu
 uhla z časového posunu pózy; ranný beh (0.4.1, opravené časovanie) prešiel všetkými kritériami
 pred zakrytím kamery, viď [ranný beh](#ranný-beh-0-4-1-alpha-13-12-cez-deň)
@@ -161,6 +161,73 @@ prechodu a nebrať z mapy. **Mapa z noci telefón cez deň našla v 86 % snímok
 Od 13. 12. to `localize` robí sám: korekciu berie z najlepšej mapy toho istého telefónu.
 Opakovaný beh dal 282/327, 5,1 cm a **0,93°** (prešiel) a odhad časového posunu klesol na
 +0 ms, takže 1,77° bola celé chyba korekcie, nie časovania.
+
+## GoPro ako druhá kamera (0.4.2-alpha, 13. 12. večer)
+
+Prvý prechod podľa [návrhu GoPro](2026-12-13-navrh-gopro.md): telefón na výšku a GoPro HERO13
+na ležato na jednom držiaku, oba na kábli. Monitor s `--gopro` spúšťal a zastavoval nahrávanie
+s `map` a video stiahol sám. GoPro bola nastavená na 2,7K 4:3, 100 fps, Linear, HyperSmooth Off.
+Prechod `frilens-20261213-175826-map1` mal 286 s, 72 m, 389 snímok z telefónu a 1,88 GB videa.
+`map` sa zapínal rukou, lebo MIUI blokuje ťuknutie cez adb.
+
+### Čo fungovalo hneď
+
+- `poses.csv`: časy sedia s `frames.csv` na 0,5 ms.
+- Monitor GoPro pripojil, nastavil a spätne overil. Nahrávanie začalo 0,7 s po zapnutí `map`.
+  Video sa stiahlo samo, 1,88 GB asi za minútu.
+- `frilens_gopro.py` celý prechod spracoval za 53 s, výber aj ťahanie snímok cez NVDEC.
+
+### Zhoda času: tri opravy
+
+1. **Skoky ARCore.** Otáčanie telefónu malo pri obnovení sledovania nezmyselné hodnoty 74
+   a 20 rad/s a korelácia s gyroskopom vyšla 0,47. Po vyradení hodnôt nad 10 rad/s a pri
+   vyhladení 0,2 s vyšla 0,92.
+2. **Rozchod hodín z okien, nie z okrajov.** Okno s koncovým kývnutím malo zhodu len
+   0,58 až 0,67 a rozchod z dvoch okrajov vychádzal podľa vyhladenia od −26 do −97 ppm.
+   Z 13 okien po 30 s so zhodou aspoň 0,85 vyšiel −82 ppm s rozptylom 3,6 ms.
+3. **Hodiny telefónu sa pri zaseknutí zastavia.** Po 210 s videa appka spadla z 25 na 3 až
+   7 póz za sekundu. Batéria mala 41,8 °C, pravdepodobne ide o tepelné škrtenie. `Time.time`
+   v Unity počíta najviac 1/3 s na snímku (Maximum Allowed Timestep) a v `poses.csv` je 22
+   medzier presne 333,3 ms. Posun voči GoPro v tých oknách skočil o 100 až 190 ms. Snímky
+   z GoPro sa preto berú len z prvých 210 s. Oprava patrí do appky (karta na boarde).
+
+### Otočenie snímok
+
+Telefón sa v prvej mape z GoPro našiel len v **10 %** snímok. Telefón na výšku ukladá snímky
+otočené o 90° a GoPro na ležato rovno, a SuperPoint ani LightGlue nie sú voči otočeniu odolné.
+Na desiatich pároch snímok z toho istého okamihu mali medián 21 zhôd, s GoPro otočenou o 90°
+proti smeru hodín 591. Prevod odvtedy ukladá snímky z GoPro otočené.
+
+### Porovnanie máp z tých istých 210 s
+
+Mapa z telefónu z rovnakého úseku je `frilens-20261213-175826-map1-prvych210s` (podmnožina
+snímok celého prechodu). Lokalizuje sa ranný prechod obývačkou (`frilens-20261213-104255-map1`,
+327 snímok z telefónu, iná relácia, denné svetlo).
+
+| | GoPro | telefón | telefón, celý prechod |
+|---|---|---|---|
+| úsek | 210 s | 210 s | 286 s |
+| snímky v mape | 299/301 (99 %) | 291/304 (96 %) | 376/389 (97 %) |
+| kusy | 1 + chybný kúsok z 5 snímok | 1 | 1 |
+| reprojekčná chyba | 1,49 px | 1,46 px | 1,46 px |
+| 3D body | 47 359 | 35 171 | 44 284 |
+| odchýlka od ARCore (medián) | 4,1 cm | 2,8 cm | 2,9 cm |
+| čas `build` | 20,0 min | 17,2 min | 21,8 min |
+| **ranný prechod nájdený** | **270/327 (83 %)** | **282/327 (86 %)** | 281/327 (86 %) |
+| zvyšok po fite (medián) | 5,2 cm, 0,95° | 5,4 cm, 1,06° | 5,1 cm, 0,94° |
+| inliery (medián) | 247 | 238 | 257 |
+
+COLMAP si pre GoPro dopočítal ohniskovú vzdialenosť 1147 px pri takmer nulovom skreslení, čo
+zodpovedá zhruba 99° vodorovne. Otočenie obrazu voči kamere vyšlo 89,1° a mimo osi 4,1°, takže
+GoPro na držiaku nie je presne rovnobežná s telefónom.
+
+**Záver:** v obývačke je mapa z GoPro rovnocenná mape z telefónu, nie lepšia. Má o 35 % viac
+bodov a zaradí viac snímok, ale telefón sa v nej nájde o 12 snímok menej často (83 % proti
+86 %), s porovnateľnou presnosťou. Kritérium zo specu („aspoň tak často“) tesne nesplnila.
+Odchýlka od ARCore je o 1,3 cm horšia. Môže za to zvyšná chyba zhody času a to, že GoPro
+dostáva pózu telefónu, hoci jej objektív je o pár centimetrov vedľa. Výhoda širšieho záberu
+a kratšej expozície by sa mohla prejaviť skôr na chodbách a pri horšom svetle. To ukáže až
+dlhý prechod alebo fakulta.
 
 ## Čo opraviť
 

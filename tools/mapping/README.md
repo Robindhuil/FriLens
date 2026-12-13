@@ -172,6 +172,10 @@ otáčala. Vybrané snímky vytiahne ffmpeg na grafickej karte (NVDEC), 30 minú
 20 minút. Bez karty NVIDIA treba v `extract` vynechať `-hwaccel` a `hwdownload`. ffmpeg je
 z winget (`winget install Gyan.FFmpeg`).
 
+Snímky sa ukladajú otočené o 90° proti smeru hodín, teda tak, ako ukladá snímky telefón na
+výšku. SuperPoint ani LightGlue nie sú voči otočeniu odolné a bez toho sa telefón v mape
+z GoPro našiel len v 10 % snímok. Otočenie predpokladá GoPro na ležato a telefón na výšku.
+
 Výstup `frilens-…-mapN-gopro\` má tvar prechodu z telefónu: snímky, `frames.csv` s nulovými
 `fx…cy` (COLMAP si parametre objektívu dopočíta) a `capture.json`. Pribudnú `sync.json`
 a `sync.png`, kde sú obe krivky otáčania po zarovnaní na kontrolu okom. Keď korelácia vyjde
