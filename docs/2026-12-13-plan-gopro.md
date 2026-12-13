@@ -1161,7 +1161,7 @@ def check_choose(check):
               for i in range(1000)]  # 10 s at 0.5 m/s
     picked = list(choose(frames, lambda image: image["sharp"]))
     steps = [float(np.linalg.norm(b[1] - a[1])) for a, b in zip(picked, picked[1:])]
-    check("výber: najostrejší z prvých 0,3 s", picked[0][3]["sharp"] == max(f[3]["sharp"] for f in frames[:31]))
+    check("výber: najlepšie hodnotený z prvých 0,3 s", picked[0][3]["sharp"] == max(f[3]["sharp"] for f in frames[:31]))
     check(f"výber: {len(picked)} snímok po 0,30 až 0,45 m", 11 <= len(picked) <= 17
           and all(0.3 - 1e-9 <= s <= 0.3 + PICK_S * 0.5 + 0.01 for s in steps))
     q = slerp(np.array([0.0, 0.0, 0.0, 1.0]), np.array([0.0, math.sin(0.5), 0.0, math.cos(0.5)]), 0.5)
@@ -1319,7 +1319,7 @@ def convert(folder):
         return 1
 
     chosen = list(choose(candidates(chapters, starts, a, b, poses, tg, rg), lambda payload: -payload[2]))
-    print(f"vybraných {len(chosen)} snímok, ťahám ich z videa ({len(chapters)} kapitol)", flush=True)
+    print(f"vybraných {len(chosen)} snímok, ťahám ich z videa (kapitol: {len(chapters)})", flush=True)
     count = 0
     with open(out / "frames.csv", "w", encoding="utf-8", newline="") as handle:
         handle.write(FRAMES_HEADER + "\n")

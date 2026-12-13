@@ -168,6 +168,186 @@ def synchronise(tg, rg, tp, rp, a0):
     drift = (o2 - o1) / (t2 - t1)
     return o1 - drift * t1, 1 + drift, score, (s1, s2)
 
+def slerp(q1, q2, u):
+    d = float(np.dot(q1, q2))
+    if d < 0:
+        q2, d = -q2, -d
+    if d > 0.9995:
+        q = q1 + u * (q2 - q1)
+        return q / np.linalg.norm(q)
+    theta = math.acos(d)
+    return (math.sin((1 - u) * theta) * q1 + math.sin(u * theta) * q2) / math.sin(theta)
+
+
+def pose_at(t, poses):
+    """Position and rotation at phone time t; None outside tracking or across a gap."""
+    times, ok, p, q = poses
+    i = int(np.searchsorted(times, t))
+    if i == 0 or i >= len(times) or not (ok[i - 1] and ok[i]) or times[i] - times[i - 1] > MAX_GAP_S:
+        return None
+    u = (t - times[i - 1]) / (times[i] - times[i - 1])
+    return p[i - 1] + u * (p[i] - p[i - 1]), slerp(q[i - 1], q[i], u)
+
+
+def turned_deg(q1, q2):
+    return math.degrees(2 * math.acos(min(1.0, abs(float(np.dot(q1, q2))))))
+
+
+def choose(frames, score):
+    """From (phone time, position, rotation, payload) in time order: once the camera moved STEP_M or
+    turned STEP_DEG since the last kept frame (or at the first), the best-scored of the next PICK_S."""
+    last = best = None
+    due_at = best_score = 0.0
+    for frame in frames:
+        t, p, q, payload = frame
+        if best is not None:
+            if t - due_at <= PICK_S:
+                s = score(payload)
+                if s > best_score:
+                    best, best_score = frame, s
+                continue
+            yield best
+            last, best = best, None
+        if last is None or np.linalg.norm(p - last[1]) >= STEP_M or turned_deg(q, last[2]) >= STEP_DEG:
+            best, best_score, due_at = frame, score(payload), t
+    if best is not None:
+        yield best
+
+
+def video_info(path):
+    """(frames, frames per second, width, height) of a chapter's video stream."""
+    v = next(s for s in probe(path, "-show_streams")["streams"] if s["codec_type"] == "video")
+    num, den = (int(x) for x in v["r_frame_rate"].split("/"))
+    return int(v["nb_frames"]), num / den, int(v["width"]), int(v["height"])
+
+
+def candidates(chapters, starts, a, b, poses, tg, rg):
+    """(phone time, position, rotation, (chapter, frame, gyro rate)) of every frame that has a pose.
+    At 1/100 s the blur comes from turning (walking moves 5 mm), so the gyro scores the frames
+    without decoding them: OpenCV decoded this 2.7K HEVC at 20 fps, two hours for 30 minutes."""
+    for c, (path, start) in enumerate(zip(chapters, starts)):
+        count, fps, _, _ = video_info(path)
+        video_t = start + np.arange(count) / fps
+        for i, (tv, rate) in enumerate(zip(video_t, np.interp(video_t, tg, rg))):
+            pose = pose_at(a + b * tv, poses)
+            if pose is not None:
+                yield a + b * tv, pose[0], pose[1], (c, i, float(rate))
+
+
+def select_tree(indices):
+    """ffmpeg select expression for these frame numbers. Balanced, because ffmpeg refuses a flat
+    sum of more than 100 terms (checked: 100 passes, 101 not, a tree of 2 035 passes)."""
+    if len(indices) == 1:
+        return f"eq(n\\,{indices[0]})"
+    m = len(indices) // 2
+    return f"({select_tree(indices[:m])}+{select_tree(indices[m:])})"
+
+
+def extract(path, indices, out):
+    """The chosen frames of one chapter at full size, decoded on the GPU (NVDEC, ~140 fps with the
+    select filter). shortcut: needs an NVIDIA card; without one drop the -hwaccel options and
+    hwdownload (CPU, ~100 fps)."""
+    _, _, w, h = video_info(path)
+    script = out / "select.txt"  # -/vf reads the filter from a file: it does not fit a command line
+    script.write_text(f"select='{select_tree(indices)}',hwdownload,format=nv12", encoding="ascii")
+    with open(out / "ffmpeg.log", "ab") as log:
+        process = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-hwaccel", "cuda",
+                                    "-hwaccel_output_format", "cuda", "-i", str(path), "-map", "0:v",
+                                    "-/vf", str(script), "-fps_mode", "passthrough",
+                                    "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE, stderr=log)
+        try:
+            while len(frame := process.stdout.read(w * h * 3)) == w * h * 3:
+                yield np.frombuffer(frame, np.uint8).reshape(h, w, 3)
+        finally:
+            process.stdout.close()
+            process.wait()
+            script.unlink(missing_ok=True)
+
+
+def plot_sync(path, tg, rg, tp, rp, a, b):
+    """Both rates on the phone's clock: the start, the whole pass and the end, to check by eye."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    phone_t = a + b * tg
+    spans = ((phone_t[0], phone_t[0] + EDGE_S), (phone_t[0], phone_t[-1]), (phone_t[-1] - EDGE_S, phone_t[-1]))
+    fig, axes = plt.subplots(3, 1, figsize=(14, 9))
+    for ax, (lo, hi) in zip(axes, spans):
+        m = (phone_t >= lo) & (phone_t <= hi)
+        ax.plot(phone_t[m], rg[m], lw=0.5, label="GoPro, gyroskop")
+        m = (tp >= lo) & (tp <= hi)
+        ax.plot(tp[m], rp[m], lw=0.8, label="telefón, ARCore")
+        ax.set_xlim(lo, hi)
+        ax.set_ylabel("rad/s")
+    axes[0].legend(loc="upper right")
+    axes[-1].set_xlabel("čas telefónu (s)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def convert(folder):
+    info = json.loads((folder / "gopro" / "gopro.json").read_text(encoding="utf-8"))
+    chapters = sorted((folder / "gopro").glob("*.MP4"), key=lambda p: chapter_key(p.name))
+    if not chapters:
+        print(f"CHYBA  v {folder / 'gopro'} nie je žiadne video")
+        return 1
+    poses = read_poses(folder / "poses.csv")
+    tg, rg, starts = video_gyro(chapters)
+    tp, rp = phone_rate(poses[0], poses[1], poses[3])
+    a0 = info.get("recording_seen_phone_s") or info.get("start_request_phone_s")
+    a, b, score, edges = synchronise(tg, rg, tp, rp, a0)
+
+    out = folder.parent / f"{folder.name}-gopro"
+    out.mkdir(exist_ok=True)
+    sync = {"a": a, "b": b, "drift_ppm": (b - 1) * 1e6, "correlation": score, "edge_correlations": list(edges),
+            "a0": a0, "chapters": [p.name for p in chapters]}
+    (out / "sync.json").write_text(json.dumps(sync, indent=2), encoding="utf-8")
+    plot_sync(out / "sync.png", tg, rg, tp, rp, a, b)
+    print(f"zhoda času: posun {a - a0:+.3f} s od odhadu monitora, rozchod {(b - 1) * 1e6:+.1f} ppm, "
+          f"korelácia {score:.2f} (začiatok {edges[0]:.2f}, koniec {edges[1]:.2f})", flush=True)
+    if score < MIN_CORRELATION or abs(b - 1) > MAX_DRIFT:
+        print(f"CHYBA  zhoda času neprešla (korelácia ≥ {MIN_CORRELATION}, rozchod ≤ {MAX_DRIFT * 1e6:.0f} ppm); "
+              f"pozri {out / 'sync.png'}")
+        return 1
+
+    chosen = list(choose(candidates(chapters, starts, a, b, poses, tg, rg), lambda payload: -payload[2]))
+    print(f"vybraných {len(chosen)} snímok, ťahám ich z videa (kapitol: {len(chapters)})", flush=True)
+    count = 0
+    with open(out / "frames.csv", "w", encoding="utf-8", newline="") as handle:
+        handle.write(FRAMES_HEADER + "\n")
+        for c, path in enumerate(chapters):
+            mine = [f for f in chosen if f[3][0] == c]
+            if not mine:
+                continue
+            images = extract(path, [f[3][1] for f in mine], out)
+            for (t, p, q, (_, _, rate)), image in zip(mine, images):
+                name = f"{count:05d}.jpg"
+                cv2.imwrite(str(out / name), image, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                handle.write(",".join([str(count), f"{t:.4f}", name, "Tracking", *(f"{v:.4f}" for v in p),
+                                       *(f"{v:.6f}" for v in q), "0", "0", "0", "0", str(image.shape[1]),
+                                       str(image.shape[0]), f"{math.degrees(rate):.1f}"]) + "\n")
+                handle.flush()
+                count += 1
+                if count % 50 == 0:
+                    print(f"  {count}/{len(chosen)}", flush=True)
+            images.close()  # stops ffmpeg if it still decodes past the last chosen frame
+    if count != len(chosen):
+        print(f"CHYBA  z videa prišlo {count} z {len(chosen)} snímok; pozri {out / 'ffmpeg.log'}")
+        return 1
+
+    frames, fps, w, h = video_info(chapters[0])
+    settings = info.get("settings") or {}
+    lens = "Linear" if settings.get("121") == 4 else f"objektív {settings.get('121')}"
+    capture = {"app": "frilens_gopro.py", "device": f"GoPro {info.get('camera') or 'HERO13 Black'}",
+               "log": folder.name.rsplit("-map", 1)[0], "source_pass": folder.name,
+               "camera_configuration": f"{w}x{h} {fps:.0f} fps {lens}", "transformation": "None",
+               "step_m": STEP_M, "step_deg": STEP_DEG, "pick_s": PICK_S, "settings": settings, "sync": sync}
+    (out / "capture.json").write_text(json.dumps(capture, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"hotovo: {count} snímok do {out}\nďalej: py tools\\mapping\\frilens_map.py build \"{out}\"")
+    return 0
+
 
 # --- selftest ------------------------------------------------------------------------
 
@@ -211,7 +391,20 @@ def check_sync(check):
           abs(a - a_true) < 0.005 and abs((b - 1) - 30e-6) < 5e-6 and score > 0.9 and min(edges) > 0.9)
 
 
-SELFTESTS = [check_gpmf, check_phone_rate, check_sync]
+def check_choose(check):
+    frames = [(i / 100, np.array([i / 200, 0.0, 0.0]), np.array([0.0, 0.0, 0.0, 1.0]), {"sharp": (i * 37) % 11})
+              for i in range(1000)]  # 10 s at 0.5 m/s
+    picked = list(choose(frames, lambda image: image["sharp"]))
+    steps = [float(np.linalg.norm(b[1] - a[1])) for a, b in zip(picked, picked[1:])]
+    check("výber: najlepšie hodnotený z prvých 0,3 s", picked[0][3]["sharp"] == max(f[3]["sharp"] for f in frames[:31]))
+    check(f"výber: {len(picked)} snímok po 0,30 až 0,45 m", 11 <= len(picked) <= 17
+          and all(0.3 - 1e-9 <= s <= 0.3 + PICK_S * 0.5 + 0.01 for s in steps))
+    q = slerp(np.array([0.0, 0.0, 0.0, 1.0]), np.array([0.0, math.sin(0.5), 0.0, math.cos(0.5)]), 0.5)
+    check("výber: slerp v polovici", np.allclose(q, [0.0, math.sin(0.25), 0.0, math.cos(0.25)]))
+    check("výber: vyvážený výraz pre ffmpeg", select_tree([1, 2, 3]) == "(eq(n\\,1)+(eq(n\\,2)+eq(n\\,3)))")
+
+
+SELFTESTS = [check_gpmf, check_phone_rate, check_sync, check_choose]
 
 
 def selftest():
