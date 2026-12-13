@@ -17,6 +17,15 @@ GoPro HERO13 ako druhá kamera pri mapovaní ([návrh](docs/2026-12-13-navrh-gop
 - `poses.csv` v priečinku prechodu: póza ARCore z každého snímku (asi 30 za sekundu), na tých
   istých hodinách a s tým istým posunom o snímok ako `frames.csv`. Slúži na zhodu času
   s GoPro a na pózy jej snímok.
+- `frilens_monitor.py live --gopro`: monitor ovláda GoPro HERO13 cez USB (Open GoPro). Pri
+  pripojení ju prepne na Pro, PAL, 2,7K 4:3, 100 fps, Linear, HyperSmooth Off a nastavenia
+  prečíta späť. Nahrávanie spúšťa a zastavuje s `map`, video stiahne do
+  `<prechod>\gopro\` spolu s `gopro.json` (časy telefónu). V stave pribudol riadok GoPro
+  a varovania „GoPro nenahráva“, „nedostupná“, prehriatie, miesto a batéria.
+- `frilens_gopro.py`: z videa GoPro a `poses.csv` vyrobí prechod `<prechod>-gopro` pre
+  `frilens_map.py build`. Zhoda času krížovou koreláciou veľkosti uhlovej rýchlosti
+  (gyroskop z GPMF proti ARCore). Po 30 cm alebo 10° vyberie snímok, pri ktorom sa GoPro
+  najmenej otáčala, a vytiahne ho cez ffmpeg na grafickej karte.
 
 ### Changed
 

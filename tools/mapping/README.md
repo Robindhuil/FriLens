@@ -130,6 +130,53 @@ Párovanie beží bez procesov `DataLoader`: na Windows si každý nahrá celý 
 otvoreného Unity to vyčerpalo stránkovací súbor (`WinError 1455`). Ak sa hlásenie vráti pri
 veľkej mape, treba zavrieť Unity alebo zväčšiť stránkovací súbor.
 
+## GoPro ako druhá kamera
+
+GoPro HERO13 na jednom držiaku s telefónom: telefón robí ARCore a monitor ako doteraz, GoPro
+natáča video. Z neho sa po prechode vyberú snímky s pózami z ARCore a postaví sa z nich mapa
+tými istými nástrojmi. Prečo a ako, je v [návrhu](../../docs/2026-12-13-navrh-gopro.md).
+Treba FriLens 0.4.2 alebo novší, ktorý píše `poses.csv`.
+
+```powershell
+$py = "$env:USERPROFILE\frilens-venv\Scripts\python.exe"
+& $py tools\mapping\frilens_monitor.py live --gopro             # GoPro na USB nájde sama
+& $py tools\mapping\frilens_gopro.py --selftest                 # GPMF, zhoda času, výber
+& $py tools\mapping\frilens_gopro.py <logs>\frilens-…-map1      # vyrobí <logs>\frilens-…-map1-gopro
+& $py tools\mapping\frilens_map.py build <logs>\frilens-…-map1-gopro
+```
+
+**Postup prechodu:**
+
+1. GoPro: v nastaveniach USB zvoliť režim GoPro Connect (nie MTP), kábel do notebooku, na karte
+   voľné miesto (asi 13,5 GB na 30 minút).
+2. Spustiť monitor s `--gopro`. V stave musí byť „GoPro: pripravená“ a vo varovaniach žiadne
+   „nemá správne nastavenie“. Monitor kameru sám prepne na Pro, PAL, 2,7K 4:3, 100 fps, Linear
+   a HyperSmooth Off.
+3. Na telefóne zapnúť `map` a počkať na „GoPro nahráva, kývni“.
+4. Kývnutie: postáť na mieste a 3 až 5 s otáčať držiakom tam a späť okolo všetkých osí, od
+   pomalého po rýchle, asi do 90 °/s. Varovanie rýchleho otáčania je vtedy očakávané. Nesmie byť
+   také prudké, aby ARCore stratil sledovanie. Potom skenovať ako doteraz.
+5. Na konci znova kývnutie a vypnúť `map`. Monitor zastaví nahrávanie a video stiahne na
+   pozadí do `<logs>\frilens-…-mapN\gopro\` spolu s `gopro.json` (asi 6 minút na 13 GB).
+6. Počkať na „GoPro: prechod N stiahnutý“ a potom `tools\pull-logs.ps1`.
+
+Keď sťahovanie zlyhá, súbory ostanú na karte a ich mená sú v `gopro.json`. Dajú sa skopírovať
+do `gopro\` ručne. Pri ukončení monitora (Ctrl+C) sa bežiace nahrávanie zastaví a čaká sa na
+stiahnutie. GoPro sa bez keep-alive od monitora po chvíli vypne a jej USB sieť zmizne. Monitor
+ju potom nenájde, takže ju treba zapnúť pred jeho štartom.
+
+**`frilens_gopro.py`** prečíta gyroskop z videa (GPMF cez ffmpeg) a porovná ho s otáčaním
+telefónu z `poses.csv`. Tak nájde posun a rozchod hodín. Potom vyberie snímky rovnako ako
+appka, po 30 cm alebo 10°, a z najbližších 0,3 s vždy ten, pri ktorom sa GoPro najmenej
+otáčala. Vybrané snímky vytiahne ffmpeg na grafickej karte (NVDEC), 30 minút videa trvá okolo
+20 minút. Bez karty NVIDIA treba v `extract` vynechať `-hwaccel` a `hwdownload`. ffmpeg je
+z winget (`winget install Gyan.FFmpeg`).
+
+Výstup `frilens-…-mapN-gopro\` má tvar prechodu z telefónu: snímky, `frames.csv` s nulovými
+`fx…cy` (COLMAP si parametre objektívu dopočíta) a `capture.json`. Pribudnú `sync.json`
+a `sync.png`, kde sú obe krivky otáčania po zarovnaní na kontrolu okom. Keď korelácia vyjde
+pod 0,8, skript skončí chybou a zapíše len tieto dva súbory.
+
 ## Spojenie s telefónom
 
 Káblom, cez `adb`. Monitor si pri štarte sám nastavuje presmerovanie, takže sa appka
