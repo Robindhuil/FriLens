@@ -27,6 +27,7 @@ namespace FriLens
         const string FramesHeader =
             "idx,time_s,file,tracking,px,py,pz,qx,qy,qz,qw,fx,fy,cx,cy,w,h,ang_speed_dps";
         const string PosesHeader = "time_s,tracking,px,py,pz,qx,qy,qz,qw";
+        const long MinFreeBytes = 1_000_000_000;  // ~3 400 snapshots; the monitor warns at the same mark
 
         [SerializeField] ARCameraManager m_CameraManager;
         [SerializeField] Transform m_Camera;
@@ -61,6 +62,7 @@ namespace FriLens
         StreamWriter m_Poses;
         float m_PoseTime = -1f;  // Time.time of the previous frame: the ARCore frame the transform shows now
         float m_PosesFlushAt;
+        bool m_Stopping;  // End() returned, the writer still has snapshots to save
         string m_Folder = "";
         int m_PassCount;
         int m_Busy;
@@ -104,13 +106,36 @@ namespace FriLens
             return IsCapturing;
         }
 
-        void OnDisable() => SetCapturing(false);
+        void OnDisable()
+        {
+            SetCapturing(false);
+            if (!m_Stopping)
+                return;
+            // Closing: wait here, a background thread would drop the queue together with the app.
+            if (m_Worker.Join(5000))
+                FinishStop();
+            else
+                Mark("map-writer still busy after 5 s");
+        }
 
         void Begin()
         {
             if (m_CameraManager == null || m_Camera == null)
             {
                 Mark("map-unavailable; no AR camera");
+                return;
+            }
+
+            if (m_Stopping)
+            {
+                Mark($"map-busy; pass {m_PassCount} still writing {QueueLength} snapshots");
+                return;
+            }
+
+            var free = PhoneStatus.Read().FreeBytes;
+            if (free.HasValue && free.Value < MinFreeBytes)
+            {
+                Mark($"map-unavailable; free {F(free.Value / 1e9f, 1)} GB");
                 return;
             }
 
@@ -173,15 +198,22 @@ namespace FriLens
             m_Jobs.CompleteAdding();
             m_Poses.Dispose();
             m_Poses = null;
-            if (!m_Worker.Join(5000))
-                Mark("map-writer still busy after 5 s");
-            m_Frames.Dispose();
-            m_Frames = null;
+            // The writer closes frames.csv after its last snapshot; LateUpdate logs map-stop then.
+            // Waiting here froze AR for up to 5 s at every stop.
+            m_Stopping = true;
+        }
+
+        void FinishStop()
+        {
+            m_Stopping = false;
+            m_Worker = null;
             Mark($"map-stop {m_PassCount}; saved {SavedCount} of {SnapshotCount}; failed {m_Failed}");
         }
 
         void LateUpdate()
         {
+            if (m_Stopping && !m_Worker.IsAlive)
+                FinishStop();
             if (!IsCapturing)
                 return;
 
@@ -305,6 +337,7 @@ namespace FriLens
                     Debug.LogWarning($"{nameof(MappingCapture)}: snapshot {job.Index} not saved: {e.Message}");
                 }
             }
+            m_Frames.Dispose();  // after the last snapshot; End() no longer waits for this thread
         }
 
         string SelectResolution()
