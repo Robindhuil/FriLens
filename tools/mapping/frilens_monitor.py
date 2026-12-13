@@ -34,6 +34,7 @@ from frilens_eval import jump_events, read_log  # noqa: E402  (tools/frilens_eva
 from protocol import PORT, Reader, encode  # noqa: E402
 from view_coverage import COLORS, Coverage  # noqa: E402
 from monitor_passes import PassTracker, status_markdown, write_summary  # noqa: E402
+from gopro import GoPro, check_gopro, find_camera  # noqa: E402
 
 
 # --- orientation -------------------------------------------------------------------
@@ -250,6 +251,7 @@ class Scene:
         self.summaries = []
         self.log = None
         self._spawned = False
+        self.gopro = None  # gopro.GoPro when the monitor drives a camera
         self._start(rrd_path)
 
     def _start(self, rrd_path, recording_id=None):
@@ -365,7 +367,8 @@ class Scene:
              "walked": current["_draha"] if current else self.walked,
              "tracking": self.tracking, "cable_s": self.cable_s, "ang": self.ang, "sharp": self.sharp,
              "bat": s.get("bat"), "chg": s.get("chg"), "temp": s.get("temp"), "therm": s.get("therm"),
-             "free": s.get("free"), "fps": s.get("fps")}
+             "free": s.get("free"), "fps": s.get("fps"),
+             "gopro": self.gopro.line() if self.gopro else None}
         if self._lost_since is not None:
             f["lost_now_s"] = self.t - self._lost_since
         elif self.lost is not None:
@@ -493,11 +496,15 @@ def listen(port):
     return server
 
 
-def dispatch(scene, alerts, header, blob, counts):
+def dispatch(scene, alerts, header, blob, counts, gopro=None):
     """One message from the phone. Returns its time, so warnings can be placed on the timeline."""
     kind = header.get("t")
     t = float(header.get("time", 0.0))
     counts[kind] = counts.get(kind, 0) + 1
+    if gopro is not None:
+        gopro.heard(t)
+        if kind == "stat":
+            gopro.stat(header)
     found = []
     if kind == "pose":
         p, q = tuple(header["p"]), tuple(header["q"])
@@ -515,12 +522,14 @@ def dispatch(scene, alerts, header, blob, counts):
     elif kind == "points":
         scene.points(t, blob)
     # anything else: a newer phone may send more than this monitor knows; ignore it
+    if gopro is not None:
+        found = [*found, *gopro.drain()]
     for level, text in found:
         scene.alert(t, level, text)
     return t
 
 
-def receive(connection, scene, alerts, counts):
+def receive(connection, scene, alerts, counts, gopro=None):
     """One phone connection, until it closes or the stream breaks."""
     connection.settimeout(0.5)
     reader = Reader()
@@ -545,14 +554,14 @@ def receive(connection, scene, alerts, counts):
             scene.alert(phone_t, level, text)
         try:
             for header, blob in reader.feed(data):
-                phone_t = dispatch(scene, alerts, header, blob, counts)
+                phone_t = dispatch(scene, alerts, header, blob, counts, gopro)
         except (ValueError, KeyError, TypeError) as error:
             scene.alert(phone_t, "ERROR", f"rozbitá správa, spojenie sa zahodí: {error!r}")
             break
     return phone_t
 
 
-def serve(scene, server, alerts, adb=None, once=False, counts=None):
+def serve(scene, server, alerts, adb=None, once=False, counts=None, gopro=None):
     """Takes the phone again after every disconnect; keeps adb reverse alive meanwhile."""
     counts = {} if counts is None else counts
     port = server.getsockname()[1]
@@ -573,7 +582,7 @@ def serve(scene, server, alerts, adb=None, once=False, counts=None):
             continue
         print("telefón pripojený", flush=True)
         with connection:
-            phone_t = receive(connection, scene, alerts, counts)
+            phone_t = receive(connection, scene, alerts, counts, gopro)
         scene.alert(phone_t, "WARN", "spojenie s telefónom skončilo")
         if once:
             return counts
@@ -770,6 +779,8 @@ def check_passes(check):
     check("stav: hlavička a pokrytie", text.startswith("## MAPUJE · prechod 2 · 03:12")
           and "50 % zelených" in text and "batéria 64 % (nabíja)" in text)
     check("stav: nemapuje", status_markdown({"coverage": (0, 0, 0, 0)}).startswith("## NEMAPUJE"))
+    check("stav: riadok GoPro", "| GoPro | nahráva 00:12 · batéria 69 % |"
+          in status_markdown({"coverage": (0, 0, 0, 0), "gopro": "nahráva 00:12 · batéria 69 %"}))
 
 
 def check_replay(check):
@@ -835,9 +846,39 @@ def check_session(check):
     check("nahrávky: prechod sa uzavrie pri novom logu", "frilens-a-map1-monitor.md" in names)
 
 
+def check_gopro_link(check):
+    class FakeGoPro:
+        def __init__(self):
+            self.heard_t, self.stats = None, []
+
+        def heard(self, t):
+            self.heard_t = t
+
+        def stat(self, s):
+            self.stats.append(s)
+
+        def drain(self):
+            return [("ERROR", "GoPro nenahráva")]
+
+        def line(self):
+            return "nahráva 00:03"
+
+    directory = tempfile.mkdtemp(prefix="frilens-monitor-")
+    scene = Scene(rrd_path=os.path.join(directory, "g.rrd"), viewer=False, summary_dir=directory)
+    fake = FakeGoPro()
+    scene.gopro = fake
+    dispatch(scene, Alerts(), {"t": "stat", "time": 12.5, "log": "frilens-g", "map": {"on": True, "n": 1}},
+             b"", {}, fake)
+    line = scene.status_fields().get("gopro")
+    scene.close()
+    check("gopro v monitore: čas telefónu a stat idú ďalej", fake.heard_t == 12.5 and fake.stats[0]["map"]["on"])
+    check("gopro v monitore: varovanie GoPro ide do zoznamu", ("ERROR", "GoPro nenahráva") in scene.alerts)
+    check("gopro v monitore: riadok v stave", line == "nahráva 00:03")
+
+
 SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_passes,
              check_replay,
-             check_live, check_session)
+             check_live, check_session, check_gopro_link, check_gopro)
 
 
 def selftest():
@@ -875,6 +916,8 @@ def main(argv=None):
     live.add_argument("--port", type=int, default=PORT)
     live.add_argument("--rrd", help="kam uložiť záznam (predvolene k logom)")
     live.add_argument("--blur", type=float, default=10.0, help="prah ostrosti náhľadu (480 px)")
+    live.add_argument("--gopro", nargs="?", const="auto", metavar="IP",
+                      help="ovláda GoPro cez USB s každým prechodom; bez IP ju nájde sama")
     fake = sub.add_parser("demo", help="tvári sa ako telefón, na skúšku bez telefónu")
     fake.add_argument("--port", type=int, default=PORT)
     fake.add_argument("--seconds", type=float, default=40.0)
@@ -900,11 +943,23 @@ def main(argv=None):
         rrd = args.rrd or os.path.join(LOGS, time.strftime("monitor-%Y%m%d-%H%M%S.rrd"))
         os.makedirs(os.path.dirname(os.path.abspath(rrd)), exist_ok=True)
         scene = Scene(rrd_path=rrd)
+        gopro = None
+        if args.gopro:
+            ip = find_camera() if args.gopro == "auto" else args.gopro
+            if not ip:
+                print("GoPro na USB nevidno: kábel, režim USB GoPro Connect?", file=sys.stderr)
+                scene.close()
+                return 1
+            gopro = GoPro(f"http://{ip}:8080", LOGS).start()
+            scene.gopro = gopro
+            print(f"GoPro na {ip}", flush=True)
         try:
-            serve(scene, listen(args.port), Alerts(blur=args.blur), adb=adb)
+            serve(scene, listen(args.port), Alerts(blur=args.blur), adb=adb, gopro=gopro)
         except KeyboardInterrupt:
             pass
         finally:
+            if gopro:
+                gopro.close()
             scene.close()
             print(f"záznam {rrd}")
         return 0
