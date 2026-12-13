@@ -78,7 +78,7 @@ kábla, batéria, teplota, miesto, fps). Výpočet je v [`monitor_passes.py`](mo
 |---|---|
 | strata sledovania | ARCore nehlási `Tracking` |
 | skok | póza sa medzi dvoma správami (≤ 0,25 s) posunie o viac než 0,3 m |
-| rýchle otáčanie | nad 60°/s dlhšie než 1 s |
+| rýchle otáčanie | nad 30 °/s dlhšie než 1 s; FriLens vtedy nesníma (hranica `MappingCapture`) |
 | rozmazané | ostrosť náhľadu pod `--blur` (predvolene 10, náhľad má 480 px) |
 | kábel | 2 s bez dát |
 | batéria | pod 15 % a nenabíja sa |

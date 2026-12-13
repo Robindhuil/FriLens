@@ -72,7 +72,7 @@ def forward(q):
 class Alerts:
     """Turns the stream into warnings. Pure: times come in, (level, text) pairs go out."""
 
-    def __init__(self, jump_m=0.3, jump_dt_s=0.25, spin_dps=60.0, spin_s=1.0,
+    def __init__(self, jump_m=0.3, jump_dt_s=0.25, spin_dps=30.0, spin_s=1.0,
                  blur=50.0, blur_every_s=3.0, silence_s=2.0):
         self.jump_m, self.jump_dt_s = jump_m, jump_dt_s
         self.spin_dps, self.spin_s = spin_dps, spin_s
