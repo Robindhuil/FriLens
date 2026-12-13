@@ -1,8 +1,9 @@
 # Predbežné výsledky: prvý mapovací prechod doma
 
-**Verzia:** 0.4.0-alpha · **Dátum:** 2026-12-12 a 13 · **Zariadenie:** Xiaomi Redmi Note 10 Pro
-(M2101K6G, `sweet`), Android 11, ARCore 1.56 · **Stav:** `build` prešiel; `localize` prešiel
-v úspešnosti a polohe, v uhle nie (príčina nájdená, viď [lokalizácia](#localize-druhý-prechod-v-novej-relácii))
+**Verzia:** 0.4.0-alpha a 0.4.1-alpha · **Dátum:** 2026-12-12 a 13 · **Zariadenie:** Xiaomi Redmi
+Note 10 Pro (M2101K6G, `sweet`), Android 11, ARCore 1.56 · **Stav:** nočný beh (0.4.0) mal chybu
+uhla z časového posunu pózy; ranný beh (0.4.1, opravené časovanie) prešiel všetkými kritériami
+pred zakrytím kamery, viď [ranný beh](#ranný-beh-0-4-1-alpha-13-12-cez-deň)
 
 Prvý prechod podľa [návrhu domáceho testu](2026-12-12-navrh-domaceho-testu-mapovania.md):
 jedna miestnosť (obývačka), večer pri umelom svetle, asi 3,5 minúty mapovania.
@@ -94,6 +95,69 @@ kvôli rozmazaniu.
 kamery), nie zakrytie dlaňou. Zakrytie dlaňou prišlo až po vypnutí `map` (233 s), takže tento
 prechod skutočný test so zakrytím neobsahuje.
 
+## Ranný beh (0.4.1-alpha, 13. 12. cez deň)
+
+Opravené časovanie pózy, hranica 30 °/s, nové GUI monitora. Oba prechody v jednej relácii
+(log `frilens-20261213-104255`), v druhom dvakrát zakrytá kamera (421–442 s a 466–481 s).
+Telefón na kábli, monitor naživo.
+
+**Súhrny monitora** (`prechody.csv`):
+
+| | prechod 1 (mapa) | prechod 2 (test) |
+|---|---|---|
+| snímky | 327 | 308 (1 zlyhaná) |
+| trvanie | 193 s | 220 s |
+| pokrytie zelené / žlté / červené | 28 / 47 / 25 % | 39 / 29 / 33 % |
+| straty sledovania, naslepo | 0 | 4, 37 s |
+| skoky ARCore | 2 | 6, najväčší 4,65 m po zakrytí |
+| batéria, teplota max | 100 %, 39,5 °C | 97 %, 42,4 °C |
+| fps (medián) | 25 | 25 |
+
+**`build`: všetko prešlo, lepšie ako v noci**
+
+| | noc (0.4.0) | ráno (0.4.1) |
+|---|---|---|
+| snímok v mape | 350/367 (95 %) | 325/327 (99 %) |
+| reprojekčná chyba | 1,46 px | 1,44 px |
+| otočenie obrazu, mimo osi | 89,6°, 1,7° | 89,8°, **0,7°** |
+| odchýlka SfM od ARCore (medián, 90. perc.) | 8,5 cm, 15,9 cm | **4,7 cm, 9,4 cm** |
+| čas výpočtu | 19,9 min | 16,6 min |
+
+**`localize` druhého prechodu v tej istej relácii**, po úsekoch oddelených zakrytím kamery:
+
+| úsek | snímky | lokalizovaných | chyba medián | 90. percentil |
+|---|---|---|---|---|
+| pred zakrytím (319–421 s) | 180 | 164 (91 %) | **5,4 cm, 0,87°** | 10,7 cm, 1,88° |
+| po 1. zakrytí, 21 s (421–466 s) | 32 | 31 (97 %) | 4,4 cm, 0,61° | 7,8 cm, 1,18° |
+| po 2. zakrytí, 16 s (466–536 s) | 96 | 92 (96 %) | 334 cm, 162° | 468 cm, 163° |
+
+- **Pred zakrytím prešli všetky kritériá** tej istej relácie (≥ 90 %, medián ≤ 10 cm a 1°,
+  90. percentil ≤ 25 cm a 3°).
+- **Časový posun pózy je opravený:** odhad v správe +10 ms (v noci +40 ms), uhol 1,20° namiesto
+  1,24°, teda už bez merateľného vplyvu.
+- **Po prvom zakrytí sa ARCore vrátil do správnych súradníc**, lokalizácia aj ARCore sedia.
+- **Po druhom zakrytí sa ARCore stratil:** oproti mape bol otočený o 162° a posunutý o 4,6 m
+  a v 500. s uskočil ešte raz o 3,7 m. Lokalizácia z obrazu pritom našla 96 % snímok a obe
+  kontroly „po zakrytí“ prešli (lokalizovaná do 3. snímky po odkrytí). Veľká chyba v tomto
+  úseku je chyba ARCore, nie mapy: presne prípad, ktorý má poloha z obrazu opraviť.
+- Celková správa preto hlási medián 7,3 cm a 1,24° a 90. percentil 411 cm: tie čísla miešajú
+  úsek, kde je ARCore stratený, a nedajú sa čítať ako chyba lokalizácie.
+
+**Ranný prechod v nočnej mape** (iný deň a iné svetlo; prvý ranný prechod hľadaný v mape
+z `frilens-20261212-232843-map1`, vyhodnotené po fite kurzu a posunu):
+
+| | výsledok | hranica | |
+|---|---|---|---|
+| lokalizovaných | 282/327 (86 %) | ≥ 70 % | áno |
+| medián zvyšku | 5,1 cm, 1,77° | ≤ 15 cm a 1,5° | poloha áno, uhol nie |
+| to isté s otočením obrazu z rannej mapy | 5,1 cm, **0,93°** | | áno |
+
+Uhol neprešiel pre korekciu otočenia obrazu voči kamere, ktorú `build` uložil do nočnej mapy:
+spočítala sa ešte s pózami posunutými o snímok (mimo osi 1,7° oproti 0,7° ráno). S korekciou
+z rannej mapy, spočítanou s opraveným časovaním, je uhol 0,93° a 90. percentil 2,38°. Táto
+korekcia je vlastnosť telefónu, nie mapy, takže ju treba určiť raz na zariadenie z dobrého
+prechodu a nebrať z mapy. **Mapa z noci telefón cez deň našla v 86 % snímok s chybou 5 cm.**
+
 ## Čo opraviť
 
 | čo | prečo | návrh |
@@ -106,8 +170,6 @@ prechod skutočný test so zakrytím neobsahuje.
 
 ## Ďalej
 
-1. Opraviť časovanie pózy a obrazu v `MappingCapture` (aj nulovú prvú snímku a hranicu 30 °/s),
-   nový build appky.
-2. Zopakovať oba prechody: mapu a druhý prechod **v tej istej relácii** (bez reštartu appky),
-   aby sa dalo porovnať priamo s ARCore, a v ňom zakryť kameru na 15 s počas zapnutého `map`.
-3. Mapovanie cez deň: overí, či ostrosť a reprojekčná chyba vyjdú lepšie.
+1. Otočenie obrazu voči kamere ako konštanta telefónu (karta na boarde).
+2. Fakulta: break room a priľahlá chodba, porovnanie so zarovnaním zo značiek a pásmom.
+3. Lepší telefón v tej istej obývačke, aby sa oddelil vplyv poškodenej šošovky.
