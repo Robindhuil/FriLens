@@ -75,6 +75,19 @@ Ovládanie cez kábel je vrátené (`wired_usb?p=0`). PAL je zvolený preto, že
 50 Hz: pri 100 fps a expozícii 1/100 s LED svetlá neblikajú a nerobia pruhy. Oba skúšobné
 klipy ostali na karte.
 
+**Trieda `GoPro` z monitora so skutočnou kamerou** (po implementácii, 2026-12-13):
+
+- `find_camera` našla `172.27.116.51` a pripojenie s nastavením trvalo 1,1 s. Kontrola po
+  1 s nenašla odchýlku a stav ukázal „pripravená · batéria 98 % · 25.8 GB voľných“.
+- Kamera začala nahrávať 0,8 s po zapnutí `map` (`recording_seen` 0,63 s po žiadosti).
+- Zastavenie a nový zoznam médií trvali 1,0 s, stiahnutie 4,96 s klipu 0,3 s.
+- `gopro.json` mal všetky časy, nastavenia aj súbor.
+- Klip mal 2704 × 2028 pri 100,00 fps, gyroskop 202 Hz a expozíciu 1/101 s pri ISO 1587.
+  Dátový tok bol 25 Mb/s pri statickej scéne; pri pohybe bude vyšší.
+
+GoPro sa bez keep-alive po chvíli vypne a jej USB sieť zmizne. Treba ju preto zapnúť pred
+štartom monitora. Tretí skúšobný klip (`GX010266.MP4`) ostal na karte.
+
 ## 1. Appka 0.4.2
 
 ### Pózy každého snímku: `poses.csv`
