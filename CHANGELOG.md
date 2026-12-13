@@ -8,6 +8,25 @@ miesto, kde sa mení.
 Nový build: zdvihnúť `Version` aj `VersionCode`, dopísať riadok sem, spustiť
 `FriLens > Build Android <verzia>`.
 
+## [0.4.3-alpha] — nevydané
+
+Opravy po prvom prechode s GoPro
+([výsledky](docs/2026-12-12-predbezne-vysledky-mapovania.md#gopro-ako-druhá-kamera-0-4-2-alpha-13-12-večer)).
+
+### Fixed
+
+- **Hodiny logov sa pri zaseknutí appky nezastavia.** `Time.time` v Unity rastie najviac
+  o `Time.maximumDeltaTime` za snímku (predvolene 1/3 s), takže pri každom dlhšom zaseknutí
+  zaostal za reálnym časom. Prvý prechod s GoPro mal 22 snímok presne 333,3 ms a hodiny
+  telefónu sa voči kamere posunuli o 100–190 ms. `SessionLogger` pri štarte zdvihne limit na
+  10 s. Týka sa to logu relácie, `frames.csv`, `poses.csv` aj správ pre monitor.
+- `frilens_gopro.py`: zhoda času vyradí skoky ARCore nad 10 rad/s (korelácia 0,47 → 0,92) a
+  rozchod hodín počíta z 30-sekundových okien po celom prechode, nie len z okrajov. Snímky
+  berie len z úseku, ktorý dobré okná pokrývajú.
+- `frilens_gopro.py` ukladá snímky z GoPro otočené o 90° proti smeru hodín, ako telefón na
+  výšku. SuperPoint ani LightGlue nie sú voči otočeniu odolné: telefón sa v mape
+  z neotočených snímok našiel v 10 % snímok, z otočených v 83 %.
+
 ## [0.4.2-alpha] — nevydané
 
 GoPro HERO13 ako druhá kamera pri mapovaní ([návrh](docs/2026-12-13-navrh-gopro.md)).

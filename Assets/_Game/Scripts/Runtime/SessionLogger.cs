@@ -66,6 +66,14 @@ namespace FriLens
 
         void Start()
         {
+            // Time.time is the clock of this log, of frames.csv and poses.csv and of the monitor's
+            // messages. Unity lets it advance at most maximumDeltaTime per frame (1/3 s by
+            // default), so whenever the app stuttered it fell behind real time: the first GoPro
+            // pass had 22 frames of exactly 333.3 ms and the phone's clock slipped 100–190 ms
+            // against the camera's. The app runs no physics, so the FixedUpdate catch-up this
+            // allows after a long frame costs nothing.
+            Time.maximumDeltaTime = 10f;
+
             var name = $"frilens-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
             FilePath = Path.Combine(Application.persistentDataPath, name);
 
