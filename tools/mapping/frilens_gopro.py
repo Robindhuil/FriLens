@@ -33,6 +33,10 @@ MIN_CORRELATION = 0.8   # to be checked on the one-minute test
 MAX_DRIFT = 200e-6
 STEP_M, STEP_DEG = 0.30, 10.0   # the same trigger as MappingCapture
 PICK_S = 0.3            # the sharpest frame this long after the trigger
+# The phone held upright stores its snapshots turned 90° (camera_roll ≈ 90° in build), the GoPro
+# on its side records upright. SuperPoint and LightGlue do not cope with that: 21 matches between
+# a phone snapshot and a GoPro frame of the same moment, 591 with the frame turned like this.
+TURN = cv2.ROTATE_90_COUNTERCLOCKWISE
 FRAMES_HEADER = "idx,time_s,file,tracking,px,py,pz,qx,qy,qz,qw,fx,fy,cx,cy,w,h,ang_speed_dps"
 GPMF_TYPES = {"b": "b", "B": "B", "s": "h", "S": "H", "l": "i", "L": "I", "f": "f", "d": "d"}
 
@@ -342,6 +346,7 @@ def convert(folder):
                 continue
             images = extract(path, [f[3][1] for f in mine], out)
             for (t, p, q, (_, _, rate)), image in zip(mine, images):
+                image = cv2.rotate(image, TURN)
                 name = f"{count:05d}.jpg"
                 cv2.imwrite(str(out / name), image, [cv2.IMWRITE_JPEG_QUALITY, 95])
                 handle.write(",".join([str(count), f"{t:.4f}", name, "Tracking", *(f"{v:.4f}" for v in p),
