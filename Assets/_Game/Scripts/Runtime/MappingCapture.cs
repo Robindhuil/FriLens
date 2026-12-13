@@ -26,6 +26,7 @@ namespace FriLens
     {
         const string FramesHeader =
             "idx,time_s,file,tracking,px,py,pz,qx,qy,qz,qw,fx,fy,cx,cy,w,h,ang_speed_dps";
+        const string PosesHeader = "time_s,tracking,px,py,pz,qx,qy,qz,qw";
 
         [SerializeField] ARCameraManager m_CameraManager;
         [SerializeField] Transform m_Camera;
@@ -57,6 +58,9 @@ namespace FriLens
         BlockingCollection<Job> m_Jobs;
         Thread m_Worker;
         StreamWriter m_Frames;
+        StreamWriter m_Poses;
+        float m_PoseTime = -1f;  // Time.time of the previous frame: the ARCore frame the transform shows now
+        float m_PosesFlushAt;
         string m_Folder = "";
         int m_PassCount;
         int m_Busy;
@@ -123,6 +127,9 @@ namespace FriLens
                 m_Frames = new StreamWriter(Path.Combine(m_Folder, "frames.csv"), false,
                     new UTF8Encoding(false));
                 m_Frames.WriteLine(FramesHeader);
+                m_Poses = new StreamWriter(Path.Combine(m_Folder, "poses.csv"), false,
+                    new UTF8Encoding(false));
+                m_Poses.WriteLine(PosesHeader);
                 File.WriteAllText(Path.Combine(m_Folder, "capture.json"), CaptureInfo(configuration));
             }
             catch (Exception e)
@@ -130,6 +137,8 @@ namespace FriLens
                 Mark($"map-failed {e.GetType().Name}: {e.Message}");
                 m_Frames?.Dispose();
                 m_Frames = null;
+                m_Poses?.Dispose();
+                m_Poses = null;
                 return;
             }
 
@@ -141,6 +150,8 @@ namespace FriLens
             m_Saved = 0;
             m_Failed = 0;
             m_Busy = 0;
+            m_PoseTime = -1f;
+            m_PosesFlushAt = Time.time + 1f;
 
             m_Jobs = new BlockingCollection<Job>(32);
             m_Worker = new Thread(Write) { IsBackground = true, Name = "FriLens map writer" };
@@ -160,6 +171,8 @@ namespace FriLens
                 Interlocked.Exchange(ref m_Busy, 0);
             }
             m_Jobs.CompleteAdding();
+            m_Poses.Dispose();
+            m_Poses = null;
             if (!m_Worker.Join(5000))
                 Mark("map-writer still busy after 5 s");
             m_Frames.Dispose();
@@ -177,6 +190,7 @@ namespace FriLens
             var rotation = m_Camera.rotation;
             var tracking = ARSession.state == ARSessionState.SessionTracking
                 && ARSession.notTrackingReason == NotTrackingReason.None;
+            WritePose(position, rotation, tracking, now);
 
             if (m_HasPending && Time.frameCount > m_PendingFrame)
                 FinishPending(position, rotation, tracking);
@@ -204,6 +218,22 @@ namespace FriLens
             m_PendingTime = now;
             m_PendingSpeed = m_Trigger.DegreesPerSecond;
             m_Trigger.Taken(position, rotation);
+        }
+
+        void WritePose(Vector3 p, Quaternion q, bool tracking, float now)
+        {
+            // The transform read now shows the ARCore frame of the previous Unity frame (the same
+            // lag the deferred snapshot pose handles), so the row gets that frame's time and
+            // poses.csv lines up with frames.csv.
+            if (m_PoseTime >= 0f)
+                m_Poses.WriteLine(string.Join(",", F(m_PoseTime, 4), tracking ? "1" : "0",
+                    F(p.x, 4), F(p.y, 4), F(p.z, 4), F(q.x, 6), F(q.y, 6), F(q.z, 6), F(q.w, 6)));
+            m_PoseTime = now;
+            if (now >= m_PosesFlushAt)
+            {
+                m_Poses.Flush();  // a phone in a pocket gets killed without warning
+                m_PosesFlushAt = now + 1f;
+            }
         }
 
         void FinishPending(Vector3 position, Quaternion rotation, bool tracking)
