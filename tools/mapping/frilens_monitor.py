@@ -144,8 +144,12 @@ class Alerts:
 
         if s.get("bat") is not None:
             edge("bat", s["bat"] < 0.15 and not s.get("chg"), f"batéria {s['bat'] * 100:.0f} %, nenabíja sa")
-        if s.get("therm") is not None:
-            edge("therm", s["therm"] >= 3, f"telefón sa prehrieva (tepelný stav {s['therm']})", "ERROR")
+        # MIUI on the Redmi Note 10 Pro reports thermal status 3 (severe) just from charging at 100 %
+        # with the battery at 33 °C, so 3 is not trusted on its own: 4+ or a hot battery.
+        hot = (s.get("therm") or 0) >= 4 or (s.get("temp") or 0) > 42.0
+        if s.get("therm") is not None or s.get("temp") is not None:
+            edge("therm", hot, f"telefón sa prehrieva (tepelný stav {s.get('therm')}, "
+                               f"batéria {s.get('temp')} °C)", "ERROR")
         if s.get("free") is not None:
             edge("free", s["free"] < 1e9, f"na telefóne ostáva {s['free'] / 1e9:.1f} GB")
         m = s.get("map") or {}
@@ -703,11 +707,13 @@ def check_alerts(check):
     low = dict(ok, bat=0.1)
     check("stat: batéria pod 15 %", levels(b.stat(2.0, low)) == ["WARN"] and b.stat(3.0, low) == [])
     check("stat: nabíjanie batériu ospravedlní", Alerts().stat(1.0, dict(low, chg=True)) == [])
-    check("stat: prehrievanie", levels(b.stat(4.0, dict(low, therm=3))) == ["ERROR"])
-    check("stat: miesto a fronta", sorted(levels(b.stat(5.0, dict(low, therm=3, free=0.5e9,
+    check("stat: stav 3 pri chladnej batérii nie je poplach", b.stat(3.5, dict(low, therm=3, temp=33.0)) == [])
+    check("stat: prehrievanie", levels(b.stat(4.0, dict(low, therm=4, temp=33.0))) == ["ERROR"])
+    check("stat: horúca batéria", levels(Alerts().stat(1.0, dict(ok, temp=44.0))) == ["ERROR"])
+    check("stat: miesto a fronta", sorted(levels(b.stat(5.0, dict(low, therm=4, free=0.5e9,
           map={"queue": 12, "failed": 0})))) == ["WARN", "WARN"])
     check("stat: nové zlyhané snímky", any("zlyhal" in text for _, text in
-          b.stat(6.0, dict(low, therm=3, free=0.5e9, map={"queue": 12, "failed": 2}))))
+          b.stat(6.0, dict(low, therm=4, free=0.5e9, map={"queue": 12, "failed": 2}))))
 
 
 LOG_HEADER = ("time_s,mode,session_state,not_tracking_reason,cam_x,cam_y,cam_z,cam_yaw,cam_pitch,"

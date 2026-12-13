@@ -82,7 +82,7 @@ kábla, batéria, teplota, miesto, fps). Výpočet je v [`monitor_passes.py`](mo
 | rozmazané | ostrosť náhľadu pod `--blur` (predvolene 10, náhľad má 480 px) |
 | kábel | 2 s bez dát |
 | batéria | pod 15 % a nenabíja sa |
-| prehrievanie | tepelný stav Androidu 3 (vážny) a viac |
+| prehrievanie | tepelný stav Androidu 4 a viac alebo batéria nad 42 °C (stav 3 hlási MIUI už pri nabíjaní) |
 | miesto | na telefóne pod 1 GB |
 | zápis nestíha | vo fronte viac než 10 snímok |
 | zlyhané snímky | pribudli zlyhané snímky |
