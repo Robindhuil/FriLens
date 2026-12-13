@@ -92,6 +92,11 @@ obsadený MCP doplnok Blendera, a kým je Blender otvorený, klient by sa rozpr�
 (`h2 protocol error`). Viewer sa spúšťa sám a ostáva otvorený aj po skončení monitora; ďalšie
 spustenie ho použije znova.
 
+**Rozloženie posiela monitor pri každom štarte ako aktívne.** Rerun si pamätá posledné
+rozloženie každej aplikácie (`%APPDATA%\rerun\data\blueprints\apps\frilens_monitor`) a predvolené
+inak ignoruje; tak sa 13. 12. stalo, že nový pôdorys nebolo vidno. Úpravy rozloženia vo vieweri
+preto ďalší štart monitora prepíše.
+
 ## Mapa a lokalizácia
 
 ```powershell
