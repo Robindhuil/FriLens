@@ -245,14 +245,16 @@ class Scene:
         self.alerts = []
         self.summaries = []
         self.log = None
-        if viewer:
-            # The venv is usually not activated, so rerun.exe is not on PATH; it sits next to python.
-            viewer_exe = shutil.which("rerun", path=os.path.dirname(sys.executable))
-            rr.spawn(port=VIEWER_PORT, connect=False, executable_path=viewer_exe)
+        self._spawned = False
         self._start(rrd_path)
 
     def _start(self, rrd_path, recording_id=None):
         rr.init("frilens_monitor", recording_id=recording_id)
+        if self.viewer and not self._spawned:  # spawn needs a recording, so after the first init
+            # The venv is usually not activated, so rerun.exe is not on PATH; it sits next to python.
+            viewer_exe = shutil.which("rerun", path=os.path.dirname(sys.executable))
+            rr.spawn(port=VIEWER_PORT, connect=False, executable_path=viewer_exe)
+            self._spawned = True
         sinks = [rr.GrpcSink(f"rerun+http://127.0.0.1:{VIEWER_PORT}/proxy")] if self.viewer else []
         if rrd_path:
             sinks.append(rr.FileSink(str(rrd_path)))
@@ -571,11 +573,15 @@ def serve(scene, server, alerts, adb=None, once=False, counts=None):
 
 
 def demo(port, seconds=40.0, realtime=True):
-    """Pretends to be a phone: a loop around a 4 m room, one jump, one loss."""
+    """Pretends to be a phone: a loop around a 4 m room, one jump, one loss, two mapping
+    passes and a battery that runs low."""
     rng = np.random.default_rng(7)
     step = 0.1
     last_snap = None
     ticks = int(round(seconds / step))
+    on = lambda t: 0.5 <= t < 18.0 or t >= 20.0  # two passes with a pause
+    number = lambda t: 1 if t < 19.0 else 2
+    saved = {1: 0, 2: 0}
     with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
         for tick in range(ticks):
             t = round(tick * step, 3)
@@ -589,9 +595,10 @@ def demo(port, seconds=40.0, realtime=True):
                                  "tr": "Limited" if lost else "Tracking",
                                  "why": "InsufficientFeatures" if lost else "None",
                                  "ang": math.degrees(1 / 8.0)}))
-            if (last_snap is None or math.dist(p, last_snap[0]) >= 0.3
-                    or abs(angle - last_snap[1]) >= math.radians(10)):
+            if on(t) and (last_snap is None or math.dist(p, last_snap[0]) >= 0.3
+                          or abs(angle - last_snap[1]) >= math.radians(10)):
                 sock.sendall(encode({"t": "snap", "time": t, "p": p, "q": q}))
+                saved[number(t)] += 1
                 last_snap = (p, angle)
             if tick % 5 == 0:
                 noise = rng.integers(0, 255, (240, 320), dtype=np.uint8)
@@ -600,6 +607,11 @@ def demo(port, seconds=40.0, realtime=True):
             if tick % 10 == 0:
                 cloud = (np.array(p, np.float32) + rng.normal(0, 1.5, (60, 3))).astype("<f4")
                 sock.sendall(encode({"t": "points", "time": t}, cloud.tobytes()))
+            if tick % 10 == 0:
+                sock.sendall(encode({
+                    "t": "stat", "time": t, "log": "frilens-demo", "bat": round(max(0.1, 0.2 - 0.003 * t), 3),
+                    "chg": False, "temp": round(31.0 + 0.05 * t, 1), "therm": 0, "free": 4.2e9, "fps": 30.0,
+                    "map": {"on": on(t), "n": number(t), "saved": saved[number(t)], "failed": 0, "queue": 0}}))
             if realtime:
                 time.sleep(step)
     return ticks
@@ -768,7 +780,7 @@ def check_replay(check):
         handle.write("\n".join(lines) + "\n")
 
     rrd = os.path.join(directory, "replay.rrd")
-    scene = Scene(rrd_path=rrd, viewer=False)
+    scene = Scene(rrd_path=rrd, viewer=False, summary_dir=directory)
     drawn = replay(path, scene)
     scene.close()
     check("replay: nakreslí všetkých 20 riadkov", drawn == 20)
@@ -781,7 +793,7 @@ def check_replay(check):
 
 def check_live(check):
     directory = tempfile.mkdtemp(prefix="frilens-monitor-")
-    scene = Scene(rrd_path=os.path.join(directory, "live.rrd"), viewer=False)
+    scene = Scene(rrd_path=os.path.join(directory, "live.rrd"), viewer=False, summary_dir=directory)
     server = listen(0)  # any free port
     counts = {}
     worker = threading.Thread(target=serve, args=(scene, server, Alerts()),
@@ -796,6 +808,9 @@ def check_live(check):
     check("živé: 6 náhľadov a 3 várky bodov", counts.get("img") == 6 and counts.get("points") == 3)
     check("živé: prišli snímky", counts.get("snap", 0) >= 2)
     check("živé: pokrytie má bunky", len(scene.coverage.masks) > 0)
+    check("živé: 3 správy stat", counts.get("stat") == 3)
+    check("živé: súhrn prechodu", os.path.exists(os.path.join(directory, "frilens-demo-map1-monitor.md"))
+          and os.path.exists(os.path.join(directory, "prechody.csv")))
 
 
 def check_session(check):
