@@ -131,6 +131,7 @@ namespace FriLens.EditorTools
             Set(link, "m_Camera", arCamera.transform);
             Set(link, "m_CameraManager", arCamera);
             Set(link, "m_PointClouds", pointClouds);
+            Set(link, "m_Logger", logger);
 
             var capture = Object.FindAnyObjectByType<MappingCapture>(FindObjectsInactive.Include);
             if (capture == null)
@@ -143,12 +144,13 @@ namespace FriLens.EditorTools
             Set(capture, "m_Logger", logger);
             Set(capture, "m_Link", link);
             Set(hud, "m_Capture", capture);
+            Set(link, "m_Capture", capture);
 
             report.AppendLine("wired: probe(camera, anchors, material, nav collider), "
                 + "hud.m_FloorProbe, logger.m_FloorProbe, logger.m_AnchoredRoot, "
                 + "hud.m_Overlays, hud.m_Ceiling, hud.m_Confidence, "
                 + "alignment(travel, continuity), confidence(alignment, travel), "
-                + "link(camera, camera manager, point clouds), "
+                + "link(camera, camera manager, point clouds, logger, capture), "
                 + "capture(camera manager, camera, logger, link), hud.m_Capture");
 
             var scene = hud.gameObject.scene;

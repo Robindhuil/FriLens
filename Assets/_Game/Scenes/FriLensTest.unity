@@ -586,6 +586,8 @@ MonoBehaviour:
   m_Camera: {fileID: 2512387469332387801}
   m_CameraManager: {fileID: 2512387469332387780}
   m_PointClouds: {fileID: 2512387470231460733}
+  m_Logger: {fileID: 288061786}
+  m_Capture: {fileID: 288061793}
   m_PosesPerSecond: 10
   m_PreviewsPerSecond: 2
   m_PointsPerSecond: 1

@@ -28,6 +28,8 @@ namespace FriLens
         [SerializeField] Transform m_Camera;
         [SerializeField] ARCameraManager m_CameraManager;
         [SerializeField] ARPointCloudManager m_PointClouds;
+        [SerializeField] SessionLogger m_Logger;
+        [SerializeField] MappingCapture m_Capture;
 
         [SerializeField, Range(1f, 30f)] float m_PosesPerSecond = 10f;
         [SerializeField, Range(0.2f, 10f)] float m_PreviewsPerSecond = 2f;
@@ -56,6 +58,10 @@ namespace FriLens
         Quaternion m_LastRotation;
         float m_DegreesPerSecond;
         float[] m_PointBuffer;
+        float m_NextStat;
+        int m_FrameCount;
+        float m_FrameWindowStart;
+        float m_Fps;
 
         /// <summary>True while the notebook end of the cable accepts data.</summary>
         public bool Connected => m_Connected;
@@ -77,6 +83,14 @@ namespace FriLens
 
         void Update()
         {
+            m_FrameCount++;
+            if (Time.unscaledTime - m_FrameWindowStart >= 1f)
+            {
+                m_Fps = m_FrameCount / (Time.unscaledTime - m_FrameWindowStart);
+                m_FrameCount = 0;
+                m_FrameWindowStart = Time.unscaledTime;
+            }
+
             if (!m_Connected || m_Camera == null)
             {
                 m_HasLast = false;
@@ -116,6 +130,12 @@ namespace FriLens
                 m_NextPoints = now + 1f / m_PointsPerSecond;
                 SendPoints(now);
             }
+
+            if (now >= m_NextStat)
+            {
+                m_NextStat = now + 1f;
+                SendStat(now);
+            }
         }
 
         /// <summary>One mapping snapshot, so the monitor can draw coverage.</summary>
@@ -123,6 +143,32 @@ namespace FriLens
         {
             if (m_Connected)
                 Post("snap", TimeField(time) + ",\"p\":" + Vec(position) + ",\"q\":" + Quat(rotation));
+        }
+
+        void SendStat(float now)
+        {
+            var s = PhoneStatus.Read();
+            var b = new StringBuilder(TimeField(now));
+            if (m_Logger != null && m_Logger.FilePath.Length > 0)
+                b.Append(",\"log\":\"").Append(System.IO.Path.GetFileNameWithoutExtension(m_Logger.FilePath)).Append('"');
+            if (s.Battery.HasValue)
+                b.Append(",\"bat\":").Append(s.Battery.Value.ToString("F3", CultureInfo.InvariantCulture));
+            if (s.Charging.HasValue)
+                b.Append(",\"chg\":").Append(s.Charging.Value ? "true" : "false");
+            if (s.TemperatureC.HasValue)
+                b.Append(",\"temp\":").Append(s.TemperatureC.Value.ToString("F1", CultureInfo.InvariantCulture));
+            if (s.Thermal.HasValue)
+                b.Append(",\"therm\":").Append(s.Thermal.Value.ToString(CultureInfo.InvariantCulture));
+            if (s.FreeBytes.HasValue)
+                b.Append(",\"free\":").Append(s.FreeBytes.Value.ToString(CultureInfo.InvariantCulture));
+            b.Append(",\"fps\":").Append(m_Fps.ToString("F1", CultureInfo.InvariantCulture));
+            if (m_Capture != null)
+                b.Append(",\"map\":{\"on\":").Append(m_Capture.IsCapturing ? "true" : "false")
+                    .Append(",\"n\":").Append(m_Capture.PassNumber)
+                    .Append(",\"saved\":").Append(m_Capture.SavedCount)
+                    .Append(",\"failed\":").Append(m_Capture.FailedCount)
+                    .Append(",\"queue\":").Append(m_Capture.QueueLength).Append('}');
+            Post("stat", b.ToString());
         }
 
         void SendPreview(float now)

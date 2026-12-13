@@ -8,6 +8,9 @@ Binary numbers are little-endian.
   {"t":"snap","time":12.3,"p":[x,y,z],"q":[x,y,z,w]}
   {"t":"img","time":12.3,"n":<bytes>}       followed by a JPEG
   {"t":"points","time":12.3,"n":<bytes>}    followed by float32 x, y, z, repeated
+  {"t":"stat","time":12.3,"log":"frilens-…","bat":0.64,"chg":true,"temp":33.5,"therm":0,
+   "free":5210000000,"fps":29.8,"map":{"on":true,"n":2,"saved":184,"failed":0,"queue":1}}
+                                            once a second; fields the phone cannot tell are left out
 
 time is seconds since the session log started, the same clock as time_s in the CSV.
 p and q are Unity world space as the phone has it: left-handed, Y up. tr is ARCore's

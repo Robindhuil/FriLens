@@ -80,6 +80,15 @@ namespace FriLens
 
         public string FolderPath => m_Folder;
 
+        /// <summary>Snapshots of this pass that were dropped or failed to save.</summary>
+        public int FailedCount => Volatile.Read(ref m_Failed);
+
+        /// <summary>Snapshots converted and waiting to be written.</summary>
+        public int QueueLength => m_Jobs?.Count ?? 0;
+
+        /// <summary>The pass running or last run, 0 before the first.</summary>
+        public int PassNumber => m_PassCount;
+
         public bool SetCapturing(bool on)
         {
             if (on == IsCapturing)
