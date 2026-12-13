@@ -207,7 +207,9 @@ prekročení hranice.
 Keď sťahovanie zlyhá, súbory sa dajú skopírovať z karty ručne do `gopro\` a prevod ich
 nájde podľa mien v `gopro.json`.
 
-**Pri ukončení** monitor pošle `wired_usb?p=0`, aby sa GoPro dala znova ovládať rukou.
+**Pri ukončení** monitor najprv zastaví nahrávanie, ak ešte beží, a počká na stiahnutie
+(Ctrl+C ho preruší a súbory ostanú na karte). Potom pošle `wired_usb?p=0`, aby sa GoPro dala
+znova ovládať rukou.
 
 **Samotest** pustí falošnú GoPro (`http.server` na 127.0.0.1) a overí tri veci:
 
@@ -267,20 +269,37 @@ vyhladí na pásmo, ktoré zachytia pózy telefónu (približne 10 Hz). Hrubý o
    30 minútach asi o 36 ms.
 
 Výsledok sa prijme, keď je korelácia celého prechodu aspoň 0,8 a `b` sa od 1 líši najviac
-o 200 ppm. Inak skript skončí chybou a nič nezapíše. Hranicu 0,8 overí minútový test.
+o 200 ppm. Inak skript skončí chybou a zapíše len `sync.json` a `sync.png`, aby bolo vidno
+prečo. Hranicu 0,8 overí minútový test.
 Výsledok ide do `sync.json` (a, b, korelácie) a do `sync.png`, kde sú obe krivky po
 zarovnaní na kontrolu okom.
 
 ### 4.4 Výber snímok
 
-Video sa číta snímok po snímku cez OpenCV. Každý snímok dostane čas telefónu a pózu
-interpoláciou z `poses.csv`: polohu lineárne, rotáciu cez slerp. Snímky mimo sledovania
-alebo v medzere sa preskočia.
+Každý snímok videa dostane čas telefónu (z čísla snímku a fps kapitoly) a pózu interpoláciou
+z `poses.csv`: polohu lineárne, rotáciu cez slerp. Snímky mimo sledovania alebo v medzere sa
+preskočia. Na výber sa video **nedekóduje**.
 
 Spúšťač je ten istý ako v appke: posun o 30 cm alebo otočenie o 10° od poslednej vybranej
-snímky. Keď je spúšťač splnený, zo snímok nasledujúcich 0,3 s sa vyberie najostrejší podľa
-rozptylu Laplaciánu na zmenšenom obraze, rovnako ako v monitore. Ten sa uloží a jeho póza je
-odvtedy referencia pre spúšťač.
+snímky. Keď je spúšťač splnený, zo snímok nasledujúcich 0,3 s sa vyberie ten, pri ktorom sa
+GoPro podľa gyroskopu otáčala najmenej. Pri expozícii 1/100 s robí rozmazanie hlavne
+otáčanie: chôdza 0,5 m/s posunie obraz za ten čas o 5 mm. Vybraný snímok je odvtedy
+referencia pre spúšťač.
+
+Pôvodne sa mal vyberať najostrejší snímok podľa rozptylu Laplaciánu. To by však znamenalo
+dekódovať každý snímok a OpenCV dekóduje 2,7K HEVC len 20 snímok za sekundu, takže 30 minút
+videa pri 100 fps by trvalo vyše dvoch hodín. Merané 2026-12-13 na skúšobnom klipe.
+
+Vybrané snímky sa z každej kapitoly vytiahnu jedným behom ffmpeg na grafickej karte (NVDEC,
+`-hwaccel cuda`) s filtrom `select` a cez rúru idú do Pythonu v plnom rozlíšení:
+
+- Filter sa číta zo súboru (`-/vf`), lebo tisíce snímok sa nezmestia do príkazového riadku
+  Windows.
+- Výraz musí byť vyvážený strom súčtov `eq(n,…)`. Plochý súčet ffmpeg odmietne nad
+  100 členov; strom s 2 035 členmi prešiel.
+- Na skúšobnom klipe to šlo rýchlosťou asi 140 snímok videa za sekundu, takže 30-minútový
+  prechod potrvá okolo 20 minút. Bez karty NVIDIA treba vynechať `-hwaccel` a `hwdownload`
+  (procesor, asi 100 snímok za sekundu).
 
 ### 4.5 Výstup
 
@@ -289,7 +308,8 @@ Priečinok má ten istý tvar ako prechod z telefónu:
 - `NNNNN.jpg` v plnom rozlíšení, JPEG s kvalitou 95. hloc obrázky pri extrakcii zmenšuje na
   1024 px (`superpoint_aachen`), takže rozlíšenie 2,7K stačí.
 - `frames.csv` s rovnakou hlavičkou. `time_s` je čas telefónu, póza z interpolácie,
-  `fx, fy, cx, cy` sú 0 a `ang_speed_dps` je z telefónu.
+  `fx, fy, cx, cy` sú 0 a `ang_speed_dps` je rýchlosť otáčania GoPro podľa gyroskopu
+  v čase snímky.
 - `capture.json` s `device` „GoPro HERO13 Black“, `camera_configuration` napríklad
   „2704x2028 100 fps Linear“, `transformation` „None“ a menom zdrojového prechodu.
 - `sync.json` a `sync.png`.
@@ -308,7 +328,7 @@ Priečinok má ten istý tvar ako prechod z telefónu:
 - Zo syntetickej trajektórie sa vyrobí gyroskop s posunom 1,234 s a rozchodom hodín
   30 ppm. Skript musí nájsť oboje s toleranciou 5 ms a 5 ppm.
 - Parser GPMF dostane ručne zložený blok KLV.
-- Výber snímok sa overí na umelej trase.
+- Výber snímok sa overí na umelej trase a výraz pre ffmpeg na troch snímkach.
 
 ## 5. Vyhodnotenie
 
