@@ -26,6 +26,8 @@ Opravy mapovacieho režimu po prvom prechode doma
   null, takže každé zapnutie `map` ho nastavovalo znova; reštart kamery môže posunúť počiatok
   súradníc ARCore a druhý prechod v tom istom logu by potom nebol v súradniciach prvého.
 - Plná fronta zápisu snímok snímku zahodí (`failed`) namiesto toho, aby zastavila hlavné vlákno.
+- `frilens_map.py localize` berie otočenie obrazu voči kamere z najlepšej mapy toho istého
+  telefónu, nie z mapy, v ktorej hľadá. Ranný prechod v nočnej mape: uhol 1,77° → 0,93°.
 
 ### Added
 

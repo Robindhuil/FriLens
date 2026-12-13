@@ -118,6 +118,11 @@ znamená, že niektorá neprešla.
 `camera_roll_deg` v správe je otočenie obrazu voči kamere Unity. Má byť násobok 90°; inak
 snímky a pózy nesedia (zlá `m_Transformation` vo FriLens alebo oneskorená póza).
 
+To otočenie patrí telefónu, nie mape. `localize` ho preto neberie z mapy, v ktorej hľadá, ale
+zo všetkých máp v priečinku logov, ktoré nasnímal ten istý telefón v tej istej orientácii
+(`capture.json`), vyberie tú s najmenšou odchýlkou mimo osi (`camera_tilt_deg`). Správa
+uvádza, odkiaľ je. `--offset-from <…-hloc>` vynúti konkrétnu mapu.
+
 Prvé spustenie stiahne váhy NetVLAD (529 MB) a LightGlue (45 MB) do
 `%USERPROFILE%\.cache\torch\hub`. Vzorka `sacre_coeur` (10 fotiek) trvá s nimi asi minútu.
 

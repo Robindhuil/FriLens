@@ -490,13 +490,45 @@ def pose_lag(times, centers, rotations, offset, vps, same_session, steps_ms=rang
     return best, errors[best], errors.get(0, float("nan"))
 
 
-def localize(map_work, folder):
+def camera_key(info):
+    """What fixes the turn of the saved image against the Unity camera: the phone and how the
+    image was oriented. capture.json of a pass has all three."""
+    return (info.get("device"), info.get("screen_orientation"), info.get("transformation"))
+
+
+def camera_offset_for(logs, key):
+    """(offset, map name, tilt) from the map of this phone whose image turn sat closest to a
+    quarter turn, or None. The offset belongs to the phone, not to a map: a map built with
+    poses one frame late (0.4.0) carried a skewed one, 1.77° instead of 0.93° (2026-12-13)."""
+    best = None
+    for path in Path(logs).glob("*-hloc/alignment.json"):
+        alignment = json.loads(path.read_text(encoding="utf-8"))
+        info_path = Path(alignment.get("images_root", logs)) / alignment.get("map_pass", "") / "capture.json"
+        if "camera_tilt_deg" not in alignment or not info_path.is_file():
+            continue
+        if camera_key(json.loads(info_path.read_text(encoding="utf-8"))) != key:
+            continue
+        if best is None or alignment["camera_tilt_deg"] < best[2]:
+            best = (np.array(alignment["camera_offset"]), alignment["map_pass"], alignment["camera_tilt_deg"])
+    return best
+
+
+def localize(map_work, folder, offset_from=None):
     import pycolmap
 
     map_work = Path(map_work)
     alignment = json.loads((map_work / "alignment.json").read_text(encoding="utf-8"))
-    model = pycolmap.Reconstruction(map_work / "sfm")
     q = read_pass(folder)
+    if offset_from:
+        other = json.loads((Path(offset_from) / "alignment.json").read_text(encoding="utf-8"))
+        alignment["camera_offset"] = other["camera_offset"]
+        alignment["_offset_source"] = f"{other['map_pass']} (zadané)"
+    else:
+        best = camera_offset_for(q.folder.parent, camera_key(q.info)) if q.info else None
+        if best is not None:
+            alignment["camera_offset"] = best[0].tolist()
+            alignment["_offset_source"] = f"{best[1]}, mimo osi {best[2]:.1f}° (najlepšia mapa telefónu)"
+    model = pycolmap.Reconstruction(map_work / "sfm")
     out = map_work / f"localize-{q.folder.name}"
     camera = next(iter(model.cameras.values()))
     if (camera.width, camera.height) != (q.width, q.height):
@@ -562,7 +594,8 @@ def finish_localize(q, alignment, out, found):
     facts = [("mapa", alignment["map_pass"]),
              ("referencia", "póza ARCore v tej istej relácii" if same
               else "ARCore inej relácie po fite kurzu a posunu (4 stupne voľnosti)"),
-             ("inlierov (medián, 90. percentil)", "{:.0f}, {:.0f}".format(*stats(inliers)))]
+             ("inlierov (medián, 90. percentil)", "{:.0f}, {:.0f}".format(*stats(inliers))),
+             ("otočenie obrazu voči kamere", alignment.get("_offset_source", f"{alignment['map_pass']} (z tejto mapy)"))]
     lag = pose_lag(q.times, q.centers, q.rotations, offset, vps, same)
     if lag:
         facts.append(("časový posun pózy voči obrazu (odhad)",
@@ -737,7 +770,29 @@ def check_evaluate(check):
           reset["error_m"][0] > max(3 * fitted["error_m"][0], 0.15))
 
 
-SELFTESTS = (check_math, check_pass, check_evaluate)
+def check_camera_offset(check):
+    logs = Path(tempfile.mkdtemp(prefix="frilens-offset-"))
+
+    def fake_map(name, device, tilt, value):
+        (logs / name).mkdir()
+        (logs / name / "capture.json").write_text(json.dumps(
+            {"device": device, "screen_orientation": "Portrait", "transformation": "MirrorX"}), encoding="utf-8")
+        (logs / f"{name}-hloc").mkdir()
+        (logs / f"{name}-hloc" / "alignment.json").write_text(json.dumps(
+            {"map_pass": name, "images_root": str(logs), "camera_tilt_deg": tilt,
+             "camera_offset": (np.eye(3) * value).tolist()}), encoding="utf-8")
+
+    fake_map("noc-map1", "Phone A", 1.7, 1.0)
+    fake_map("rano-map1", "Phone A", 0.7, 2.0)
+    fake_map("iny-map1", "Phone B", 0.1, 3.0)
+    key = ("Phone A", "Portrait", "MirrorX")
+    best = camera_offset_for(logs, key)
+    check("offset: z mapy toho istého telefónu s najmenšou odchýlkou mimo osi",
+          best is not None and best[1] == "rano-map1" and best[0][0, 0] == 2.0)
+    check("offset: neznámy telefón nič", camera_offset_for(logs, ("Phone C", "Portrait", "MirrorX")) is None)
+
+
+SELFTESTS = (check_math, check_pass, check_evaluate, check_camera_offset)
 
 
 def selftest():
@@ -775,6 +830,7 @@ def main(argv=None):
     find = sub.add_parser("localize", help="nájde snímky iného prechodu v mape")
     find.add_argument("map", help="výstup build (…-hloc)")
     find.add_argument("folder", help="priečinok frilens-…-mapN s prechodom na lokalizáciu")
+    find.add_argument("--offset-from", help="vziať otočenie obrazu z tejto mapy (…-hloc); inak z najlepšej mapy telefónu")
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
@@ -783,7 +839,7 @@ def main(argv=None):
     if args.command == "build":
         return build(args.folder, args.out)
     if args.command == "localize":
-        return localize(args.map, args.folder)
+        return localize(args.map, args.folder, args.offset_from)
     parser.print_help()
     return 1
 

@@ -158,6 +158,10 @@ z rannej mapy, spočítanou s opraveným časovaním, je uhol 0,93° a 90. perce
 korekcia je vlastnosť telefónu, nie mapy, takže ju treba určiť raz na zariadenie z dobrého
 prechodu a nebrať z mapy. **Mapa z noci telefón cez deň našla v 86 % snímok s chybou 5 cm.**
 
+Od 13. 12. to `localize` robí sám: korekciu berie z najlepšej mapy toho istého telefónu.
+Opakovaný beh dal 282/327, 5,1 cm a **0,93°** (prešiel) a odhad časového posunu klesol na
++0 ms, takže 1,77° bola celé chyba korekcie, nie časovania.
+
 ## Čo opraviť
 
 | čo | prečo | návrh |
