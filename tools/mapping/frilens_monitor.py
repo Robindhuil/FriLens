@@ -85,6 +85,8 @@ class Alerts:
         self._spin_warned = False
         self._blur_at = -1e9
         self._silent = False
+        self._stat_flags = {}
+        self._failed = None
 
     def pose(self, t, p, tracking, reason="", ang_dps=0.0):
         out = []
@@ -129,6 +131,32 @@ class Alerts:
             self._silent = False
             return [("INFO", "dáta znova tečú")]
         return []
+
+
+    def stat(self, t, s):
+        """Phone state: battery, heat, storage and the snapshot writer. Each warns once per crossing."""
+        out = []
+
+        def edge(key, bad, text, level="WARN"):
+            if bad and not self._stat_flags.get(key):
+                out.append((level, text))
+            self._stat_flags[key] = bad
+
+        if s.get("bat") is not None:
+            edge("bat", s["bat"] < 0.15 and not s.get("chg"), f"batéria {s['bat'] * 100:.0f} %, nenabíja sa")
+        if s.get("therm") is not None:
+            edge("therm", s["therm"] >= 3, f"telefón sa prehrieva (tepelný stav {s['therm']})", "ERROR")
+        if s.get("free") is not None:
+            edge("free", s["free"] < 1e9, f"na telefóne ostáva {s['free'] / 1e9:.1f} GB")
+        m = s.get("map") or {}
+        if m.get("queue") is not None:
+            edge("queue", m["queue"] > 10, f"zápis snímok nestíha, vo fronte {m['queue']}")
+        failed = m.get("failed")
+        if failed is not None:
+            if self._failed is not None and failed > self._failed:
+                out.append(("WARN", f"zlyhalo {failed - self._failed} snímok (spolu {failed})"))
+            self._failed = failed
+        return out
 
 
 # --- drawing -----------------------------------------------------------------------
@@ -500,6 +528,17 @@ def check_alerts(check):
     check("varovania: rozmazanie raz za 3 s",
           levels(a.sharpness(10.0, 5.0)) == ["WARN"] and a.sharpness(11.0, 5.0) == [])
     check("varovania: ostrý náhľad nič", a.sharpness(20.0, 500.0) == [])
+    b = Alerts()
+    ok = {"bat": 0.5, "chg": False, "therm": 0, "free": 5e9, "map": {"queue": 0, "failed": 0}}
+    check("stat: v poriadku nič", b.stat(1.0, ok) == [])
+    low = dict(ok, bat=0.1)
+    check("stat: batéria pod 15 %", levels(b.stat(2.0, low)) == ["WARN"] and b.stat(3.0, low) == [])
+    check("stat: nabíjanie batériu ospravedlní", Alerts().stat(1.0, dict(low, chg=True)) == [])
+    check("stat: prehrievanie", levels(b.stat(4.0, dict(low, therm=3))) == ["ERROR"])
+    check("stat: miesto a fronta", sorted(levels(b.stat(5.0, dict(low, therm=3, free=0.5e9,
+          map={"queue": 12, "failed": 0})))) == ["WARN", "WARN"])
+    check("stat: nové zlyhané snímky", any("zlyhal" in text for _, text in
+          b.stat(6.0, dict(low, therm=3, free=0.5e9, map={"queue": 12, "failed": 2}))))
 
 
 LOG_HEADER = ("time_s,mode,session_state,not_tracking_reason,cam_x,cam_y,cam_z,cam_yaw,cam_pitch,"
