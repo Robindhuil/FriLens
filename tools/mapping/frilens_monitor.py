@@ -169,24 +169,56 @@ BLUE, RED, WHITE, GREY = (80, 160, 255), (230, 60, 60), (255, 255, 255), (190, 1
 LOGS = os.path.join(os.path.expanduser("~"), "Documents", "Robin", "unity", "frilens", "logs")
 
 BLUEPRINT = rrb.Blueprint(
-    rrb.Horizontal(
-        rrb.Spatial3DView(origin="world", name="3D"),
-        rrb.Vertical(
-            rrb.Spatial2DView(origin="coverage", name="pokrytie"),
-            rrb.Spatial2DView(origin="camera", name="kamera"),
-            rrb.TextLogView(origin="alerts", name="varovania"),
-            rrb.TimeSeriesView(origin="stats", name="čísla"),
+    rrb.Tabs(
+        rrb.Horizontal(
+            rrb.Spatial3DView(origin="world", name="3D"),
+            rrb.Spatial2DView(origin="plan", name="pôdorys"),
+            rrb.Vertical(
+                rrb.TextDocumentView(origin="status", name="stav"),
+                rrb.Spatial2DView(origin="camera", name="kamera"),
+                rrb.TextLogView(origin="alerts", name="varovania"),
+                row_shares=[3, 2, 2],
+            ),
+            column_shares=[3, 4, 3],
+            name="Skenovanie",
         ),
-        column_shares=[3, 2],
+        rrb.Grid(
+            rrb.TimeSeriesView(origin="phone/bateria", name="batéria (%)"),
+            rrb.TimeSeriesView(origin="phone/teplota", name="teplota (°C)"),
+            rrb.TimeSeriesView(origin="phone/miesto", name="voľné miesto (GB)"),
+            rrb.TimeSeriesView(origin="phone/fps", name="fps"),
+            rrb.TimeSeriesView(origin="phone/otacanie", name="otáčanie (°/s)"),
+            rrb.TimeSeriesView(origin="phone/ostrost", name="ostrosť náhľadu"),
+            name="Telefón",
+        ),
     ),
 )
+
+
+CONE_M = 1.5
+HALF_FOV = math.radians(21.0)  # the same as Coverage: the phone upright, the sensor's short side
+
+
+def plan_xy(p):
+    """A point of ARCore space on the floor plan: +Z of ARCore is up on the screen."""
+    return (p[0], -p[2])
+
+
+def unique_path(path):
+    """path, or path with -2, -3 … when a file of that name exists (a monitor restarted mid-session)."""
+    stem, ext = os.path.splitext(path)
+    k = 2
+    while os.path.exists(path):
+        path = f"{stem}-{k}{ext}"
+        k += 1
+    return path
 
 
 class Chunked:
     """A growing list of points sent in entities of `size`; only the last one is re-sent."""
 
-    def __init__(self, path, strip, size=100):
-        self.path, self.strip, self.size = path, strip, size
+    def __init__(self, path, strip, size=100, plane=False):
+        self.path, self.strip, self.size, self.plane = path, strip, size, plane
         self.points = []
 
     def add(self, p, color):
@@ -195,22 +227,33 @@ class Chunked:
         start = k * self.size
         if self.strip:
             chunk = self.points[max(0, start - 1):]  # overlap one point so the line is unbroken
-            rr.log(f"{self.path}/{k}", rr.LineStrips3D([chunk], colors=[color]))
+            kind = rr.LineStrips2D if self.plane else rr.LineStrips3D
+            rr.log(f"{self.path}/{k}", kind([chunk], colors=[color]))
         else:
-            rr.log(f"{self.path}/{k}", rr.Points3D(self.points[start:], colors=[color], radii=0.03))
+            kind = rr.Points2D if self.plane else rr.Points3D
+            rr.log(f"{self.path}/{k}", kind(self.points[start:], colors=[color],
+                                            radii=0.05 if self.plane else 0.03))
 
 
 class Scene:
-    """Everything that goes to Rerun, for one pass."""
+    """Everything that goes to Rerun. One recording per app session (the log name in stat)."""
 
-    def __init__(self, rrd_path=None, viewer=True):
-        rr.init("frilens_monitor")
-        sinks = []
+    def __init__(self, rrd_path=None, viewer=True, summary_dir=LOGS):
+        self.viewer = viewer
+        self.summary_dir = summary_dir
+        self.rrd_dir = os.path.dirname(os.path.abspath(rrd_path)) if rrd_path else LOGS
+        self.alerts = []
+        self.summaries = []
+        self.log = None
         if viewer:
             # The venv is usually not activated, so rerun.exe is not on PATH; it sits next to python.
             viewer_exe = shutil.which("rerun", path=os.path.dirname(sys.executable))
             rr.spawn(port=VIEWER_PORT, connect=False, executable_path=viewer_exe)
-            sinks.append(rr.GrpcSink(f"rerun+http://127.0.0.1:{VIEWER_PORT}/proxy"))
+        self._start(rrd_path)
+
+    def _start(self, rrd_path, recording_id=None):
+        rr.init("frilens_monitor", recording_id=recording_id)
+        sinks = [rr.GrpcSink(f"rerun+http://127.0.0.1:{VIEWER_PORT}/proxy")] if self.viewer else []
         if rrd_path:
             sinks.append(rr.FileSink(str(rrd_path)))
         rr.set_sinks(*sinks, default_blueprint=BLUEPRINT)
@@ -220,47 +263,137 @@ class Scene:
                                                 image_plane_distance=0.3), static=True)
         self.trajectory = Chunked("world/trajectory", strip=True)
         self.snaps = Chunked("world/snaps", strip=False)
+        self.plan_trajectory = Chunked("plan/trajectory", strip=True, plane=True)
+        self.plan_snaps = Chunked("plan/snaps", strip=False, plane=True)
         self.coverage = Coverage()
+        self.passes = PassTracker(self.log)
         self.snap_count = 0
         self.walked = 0.0
-        self.alerts = []
-        self._coverage_at = -1e9
+        self.stat_last = {}
+        self.tracking = "?"
+        self.lost = None          # (start, end) of the last loss of tracking
+        self.cable_s = 0.0
+        self.ang = 0.0
+        self.sharp = None
+        self.t = 0.0
+        self._lost_since = None
         self._last_p = None
+        self._coverage_at = -1e9
+        self._status_at = -1e9
 
-    def pose(self, t, p, q, tracking):
+    def session(self, log):
+        """A new app session: close its passes, then a new recording and .rrd named after the log."""
+        self._finish()
+        rr.disconnect()
+        self.log = log
+        self._start(unique_path(os.path.join(self.rrd_dir, f"monitor-{log}.rrd")), recording_id=log)
+
+    def pose(self, t, p, q, tracking, ang=None):
         rr.set_time(TIMELINE, duration=t)
-        self.trajectory.add(p, BLUE if tracking == "Tracking" else RED)
-        if tracking == "Tracking" and self._last_p is not None:
+        self.t = t
+        ok = tracking == "Tracking"
+        self.trajectory.add(p, BLUE if ok else RED)
+        self.plan_trajectory.add(plan_xy(p), BLUE if ok else RED)
+        if ok and self._last_p is not None:
             step = math.dist(p, self._last_p)
             if step < 1.0:  # a relocalisation jump is not walking
                 self.walked += step
-                rr.log("stats/draha_m", rr.Scalars(self.walked))
         self._last_p = p
+        if not ok and self._lost_since is None:
+            self._lost_since = t
+        if ok and self._lost_since is not None:
+            self.lost = (self._lost_since, t)
+            self._lost_since = None
+        self.tracking = tracking
+        self.passes.pose(t, p, ok)
         rr.log("world/phone", rr.Transform3D(translation=p, quaternion=rr.Quaternion(xyzw=q)))
-        if self.coverage.masks and t - self._coverage_at >= 1.0:
+        if ang is not None:
+            self.ang = ang
+            rr.log("phone/otacanie/rychlost", rr.Scalars(ang))
+            rr.log("phone/otacanie/hranica", rr.Scalars(30.0))
+        rr.log("plan/phone", rr.Points2D([plan_xy(p)], radii=0.08, colors=[WHITE]))
+        f = forward(q)
+        if math.hypot(f[0], f[2]) >= 0.3:
+            heading = math.atan2(f[0], -f[2])  # on the plan: x right, y = -z
+            ends = [(p[0] + CONE_M * math.sin(heading + a), -p[2] - CONE_M * math.cos(heading + a))
+                    for a in (-HALF_FOV, HALF_FOV)]
+            rr.log("plan/cone", rr.LineStrips2D([[ends[0], plan_xy(p), ends[1]]], colors=[WHITE]))
+        else:
+            rr.log("plan/cone", rr.Clear(recursive=False))
+        if t - self._coverage_at >= 1.0:
             self._coverage_at = t
-            image, corner = self.coverage.image()
-            rr.log("coverage/grid", rr.Image(image))
-            rr.log("coverage/phone", rr.Points2D([self.coverage.pixel(p[0], p[2], corner)],
-                                                 radii=0.5, colors=[WHITE]))
+            self.draw_coverage()
+        if t - self._status_at >= 1.0:
+            self._status_at = t
+            rr.log("status", rr.TextDocument(status_markdown(self.status_fields()),
+                                             media_type=rr.MediaType.MARKDOWN))
+
+    def draw_coverage(self):
+        cells = self.coverage.cells()
+        if not cells:
+            return
+        c = self.coverage.cell
+        rr.log("plan/coverage", rr.Boxes2D(
+            centers=[((ix + 0.5) * c, -(iz + 0.5) * c) for ix, iz, _ in cells],
+            half_sizes=[(0.48 * c, 0.48 * c)] * len(cells),
+            colors=[COLORS[min(n, 3)] + (150,) for *_, n in cells]))
+        xs = [ix for ix, _, _ in cells]
+        zs = [iz for _, iz, _ in cells]
+        x0, x1 = math.floor(min(xs) * c) - 1, math.ceil((max(xs) + 1) * c) + 1
+        y0, y1 = -math.ceil((max(zs) + 1) * c) - 1, -math.floor(min(zs) * c) + 1
+        lines = ([[(x, y0), (x, y1)] for x in range(x0, x1 + 1)]
+                 + [[(x0, y), (x1, y)] for y in range(y0, y1 + 1)])
+        rr.log("plan/grid", rr.LineStrips2D(lines, colors=[(90, 90, 90)], radii=0.005, draw_order=5))
+
+    def status_fields(self):
+        s = self.stat_last
+        m = s.get("map") or {}
+        current = self.passes.current
+        f = {"mapping": bool(m.get("on")), "pass_n": m.get("n"),
+             "pass_s": (self.t - current["_start"]) if current else 0,
+             "saved": m.get("saved"), "failed": m.get("failed"), "queue": m.get("queue"),
+             "coverage": self.coverage.stats(),
+             "walked": current["_draha"] if current else self.walked,
+             "tracking": self.tracking, "cable_s": self.cable_s, "ang": self.ang, "sharp": self.sharp,
+             "bat": s.get("bat"), "chg": s.get("chg"), "temp": s.get("temp"), "therm": s.get("therm"),
+             "free": s.get("free"), "fps": s.get("fps")}
+        if self._lost_since is not None:
+            f["lost_now_s"] = self.t - self._lost_since
+        elif self.lost is not None:
+            f["lost_ago_s"], f["lost_len_s"] = self.t - self.lost[1], self.lost[1] - self.lost[0]
+        return f
 
     def snap(self, t, p, q):
         rr.set_time(TIMELINE, duration=t)
         self.snaps.add(p, WHITE)
+        self.plan_snaps.add(plan_xy(p), WHITE)
         f = forward(q)
         if math.hypot(f[0], f[2]) >= 0.3:  # straight at the floor or ceiling: no heading to speak of
             self.coverage.add_view(p[0], p[2], f[0], f[2])
+            self.passes.snap(p[0], p[2], f[0], f[2])
         self.snap_count += 1
-        rr.log("stats/snimky", rr.Scalars(self.snap_count))
+
+    def stat(self, t, s):
+        if s.get("log") and s["log"] != self.log:
+            self.session(s["log"])
+        rr.set_time(TIMELINE, duration=t)
+        self.stat_last = s
+        for key, path, scale in (("bat", "phone/bateria", 100.0), ("temp", "phone/teplota", 1.0),
+                                 ("free", "phone/miesto", 1e-9), ("fps", "phone/fps", 1.0)):
+            if s.get(key) is not None:
+                rr.log(path, rr.Scalars(s[key] * scale))
+        done = self.passes.stat(t, s)
+        if done:
+            self._write(done)
 
     def preview(self, t, jpeg):
         """Shows the preview and returns its sharpness (variance of the Laplacian)."""
         rr.set_time(TIMELINE, duration=t)
         rr.log("camera/preview", rr.EncodedImage(contents=jpeg, media_type="image/jpeg"))
         gray = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
-        sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var()) if gray is not None else 0.0
-        rr.log("stats/ostrost", rr.Scalars(sharpness))
-        return sharpness
+        self.sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var()) if gray is not None else 0.0
+        rr.log("phone/ostrost", rr.Scalars(self.sharp))
+        return self.sharp
 
     def points(self, t, blob):
         if len(blob) % 12:
@@ -274,9 +407,26 @@ class Scene:
         rr.set_time(TIMELINE, duration=t)
         rr.log("alerts", rr.TextLog(text, level=level))
         self.alerts.append((level, text))
+        self.passes.alert(text)
         print(f"{t:8.1f} s  {level:<5}  {text}", flush=True)
 
+    def cable_gap(self, seconds):
+        self.cable_s += seconds
+        self.passes.cable(seconds)
+
+    def _write(self, summary):
+        stem = write_summary(self.summary_dir, summary)
+        self.summaries.append(summary)
+        self.alert(self.t, "INFO", f"prechod {summary['prechod']} uložený: {summary['snimky']} snímok, "
+                                   f"{summary['zelene_pct']:.0f} % zelených, súhrn {os.path.basename(stem)}.md")
+
+    def _finish(self):
+        done = self.passes.finish()
+        if done:
+            self._write(done)
+
     def close(self):
+        self._finish()
         rr.disconnect()
 
 
@@ -343,8 +493,12 @@ def dispatch(scene, alerts, header, blob, counts):
     if kind == "pose":
         p, q = tuple(header["p"]), tuple(header["q"])
         tracking = header.get("tr", "?")
-        scene.pose(t, p, q, tracking)
-        found = alerts.pose(t, p, tracking, header.get("why", ""), float(header.get("ang", 0.0)))
+        ang = float(header.get("ang", 0.0))
+        scene.pose(t, p, q, tracking, ang)
+        found = alerts.pose(t, p, tracking, header.get("why", ""), ang)
+    elif kind == "stat":
+        scene.stat(t, header)
+        found = alerts.stat(t, header)
     elif kind == "snap":
         scene.snap(t, tuple(header["p"]), tuple(header["q"]))
     elif kind == "img":
@@ -374,6 +528,9 @@ def receive(connection, scene, alerts, counts):
             break
         if not data:
             break
+        gap = time.monotonic() - heard
+        if gap >= alerts.silence_s:
+            scene.cable_gap(gap)
         heard = time.monotonic()
         for level, text in alerts.silence(0.0):
             scene.alert(phone_t, level, text)
@@ -641,9 +798,22 @@ def check_live(check):
     check("živé: pokrytie má bunky", len(scene.coverage.masks) > 0)
 
 
+def check_session(check):
+    directory = tempfile.mkdtemp(prefix="frilens-monitor-")
+    scene = Scene(rrd_path=os.path.join(directory, "first.rrd"), viewer=False, summary_dir=directory)
+    scene.stat(0.0, {"log": "frilens-a", "map": {"on": True, "n": 1, "saved": 1}})
+    scene.pose(0.5, (0.0, 1.4, 0.0), (0.0, 0.0, 0.0, 1.0), "Tracking", 5.0)
+    scene.snap(0.5, (0.0, 1.4, 0.0), (0.0, 0.0, 0.0, 1.0))
+    scene.stat(1.0, {"log": "frilens-b", "map": {"on": False, "n": 0}})
+    scene.close()
+    names = set(os.listdir(directory))
+    check("nahrávky: jedna na každý log", {"monitor-frilens-a.rrd", "monitor-frilens-b.rrd"} <= names)
+    check("nahrávky: prechod sa uzavrie pri novom logu", "frilens-a-map1-monitor.md" in names)
+
+
 SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_passes,
              check_replay,
-             check_live)
+             check_live, check_session)
 
 
 def selftest():
