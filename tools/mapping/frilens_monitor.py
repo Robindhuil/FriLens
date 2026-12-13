@@ -262,7 +262,10 @@ class Scene:
         sinks = [rr.GrpcSink(f"rerun+http://127.0.0.1:{VIEWER_PORT}/proxy")] if self.viewer else []
         if rrd_path:
             sinks.append(rr.FileSink(str(rrd_path)))
-        rr.set_sinks(*sinks, default_blueprint=BLUEPRINT)
+        rr.set_sinks(*sinks)
+        # Active, not only default: the viewer keeps its own copy of the last layout per app and
+        # ignores a default once it has one, which hid the new floor plan behind yesterday's layout.
+        rr.send_blueprint(BLUEPRINT, make_active=True, make_default=True)
         rr.log("world", rr.ViewCoordinates.LEFT_HAND_Y_UP, static=True)  # the same axes as Unity
         rr.log("world/phone/camera", rr.Pinhole(fov_y=1.0, aspect_ratio=0.75,
                                                 camera_xyz=rr.ViewCoordinates.RUF,
