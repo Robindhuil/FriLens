@@ -38,6 +38,14 @@ Opravy po prvom prechode s GoPro
   (`Mark 3` = `mark-3` v logu), aby sa dalo zapísať do hárku bez počítania
   ([protokol merania](docs/2026-12-21-protokol-merania-na-fakulte.md)).
 
+### Added
+
+- `frilens_map.py build` berie viac prechodov a postaví z nich jednu spojenú mapu, aj keď sú
+  z rôznych relácií ARCore. Prechody spojí obraz (NetVLAD naprieč prechodmi), pózy ARCore
+  vyberajú dvojice len vnútri prechodu. Metre a osi dá prvý prechod. Správa ukazuje pri
+  ďalších prechodoch, koľko ich snímok sa zaradilo a či ich ARCore s mapou sedí. Na meranie
+  z fakulty, kde skončil každý prechod v inej relácii.
+
 ## [0.4.2-alpha] — nevydané
 
 GoPro HERO13 ako druhá kamera pri mapovaní ([návrh](docs/2026-12-13-navrh-gopro.md)).

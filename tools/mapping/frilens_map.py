@@ -2,6 +2,7 @@
 """A map from a FriLens mapping pass, and localisation of another pass in it (hloc + COLMAP).
 
     python tools/mapping/frilens_map.py build    <logs>/frilens-20261215-183000-map1
+    python tools/mapping/frilens_map.py build    <logs>/frilens-…-map1 <logs>/frilens-…-map1   (spojená mapa)
     python tools/mapping/frilens_map.py localize <logs>/frilens-20261215-183000-map1-hloc <logs>/frilens-20261215-183000-map2
     python tools/mapping/frilens_map.py --selftest
     python tools/mapping/frilens_map.py --smoke
@@ -322,28 +323,62 @@ def smoke():
 LIMITS_BUILD = {"registered": 0.90, "pieces": 1, "reprojection_px": 1.5, "minutes": 30.0}
 
 
-def build(folder, out=None):
+def map_name(passes):
+    """<first pass>+<time-mapN of the others>, e.g. frilens-20261221-123845-map1+124634-map1."""
+    return "+".join([passes[0].folder.name] + [p.folder.name.split("-", 2)[-1] for p in passes[1:]])
+
+
+def check_passes(passes):
+    """None, or why these passes cannot make one map."""
+    if len({p.folder.parent.resolve() for p in passes}) > 1:
+        return "prechody musia byť v jednom priečinku logov"
+    if len({(p.width, p.height) for p in passes}) > 1:
+        return "prechody majú iné rozlíšenie snímok, teda inú kameru (telefón a GoPro sa nemiešajú)"
+    if len({p.folder.name for p in passes}) < len(passes):
+        return "ten istý prechod je zadaný dvakrát"
+    return None
+
+
+def build(folders, out=None):
+    """A map from one pass, or from several stitched together by the images alone.
+
+    Each pass keeps its own ARCore only for pairs inside it: other sessions have another origin
+    and heading, so poses say nothing about pairs across passes; retrieval finds those. The map
+    takes metres and axes from the first pass."""
     started = time.time()
-    p = read_pass(folder)
-    work = Path(out) if out else p.folder.parent / f"{p.folder.name}-hloc"
-    print(f"{len(p.names)} snímok z {p.folder.name}, výstup {work}", flush=True)
-
-    model, pieces = run_sfm(p.folder.parent, p.names, work, p.intrinsics,
-                            pairs_from_poses(p.names, p.centers, p.forwards))
-    if model is None or model.num_reg_images() < 3:
-        print("CHYBA  z prechodu nevznikla mapa (menej než 3 zaradené snímky)")
+    passes = [read_pass(folder) for folder in folders]
+    problem = check_passes(passes)
+    if problem:
+        print(f"CHYBA  {problem}")
         return 1
-    return finish_build(p, work, model, pieces, started)
+    p = passes[0]
+    work = Path(out) if out else p.folder.parent / f"{map_name(passes)}-hloc"
+    names = [name for q in passes for name in q.names]
+    pairs = set().union(*(pairs_from_poses(q.names, q.centers, q.forwards) for q in passes))
+    print(f"{len(names)} snímok z {', '.join(q.folder.name for q in passes)}, výstup {work}", flush=True)
+
+    model, pieces = run_sfm(p.folder.parent, names, work, p.intrinsics, pairs)
+    if model is None or model.num_reg_images() < 3:
+        print("CHYBA  nevznikla mapa (menej než 3 zaradené snímky)")
+        return 1
+    return finish_build(passes, work, model, pieces, started)
 
 
-def finish_build(p, work, model, pieces, started):
-    """Everything after SfM: alignment to ARCore, camera roll, report, plan and .rrd."""
+def finish_build(passes, work, model, pieces, started):
+    """Everything after SfM: alignment to ARCore of the first pass, camera roll, report, plan, .rrd."""
+    p = passes[0]
     index = {name: i for i, name in enumerate(p.names)}
     images = [model.images[i] for i in model.reg_image_ids()]
-    rows = [index[image.name] for image in images]
+    total = sum(len(q.names) for q in passes)
+    mine = [image for image in images if image.name in index]
+    if len(mine) < 3:
+        print(f"CHYBA  z prvého prechodu sú v mape len {len(mine)} snímky, mapa sa nedá nasadiť na ARCore")
+        return 1
+    rows = [index[image.name] for image in mine]
     sfm_centers = np.array([image.projection_center() for image in images])
-    s, R, t, residuals = align(sfm_centers, p.centers[rows])
-    image_rotations = [R @ image.cam_from_world().rotation.matrix().T for image in images]
+    mine_centers = np.array([image.projection_center() for image in mine])
+    s, R, t, residuals = align(mine_centers, p.centers[rows])
+    image_rotations = [R @ image.cam_from_world().rotation.matrix().T for image in mine]
     offset = camera_offset([p.rotations[i] for i in rows], image_rotations)
     roll = roll_degrees(offset)
     tilt = rotation_angle(offset, np.array([[math.cos(math.radians(roll)), -math.sin(math.radians(roll)), 0],
@@ -351,36 +386,51 @@ def finish_build(p, work, model, pieces, started):
                                             [0, 0, 1]]))
     alignment = {
         "map_pass": p.folder.name, "session": p.session, "images_root": str(p.folder.parent),
+        "passes": [q.folder.name for q in passes],
         "scale": s, "rotation": R.tolist(), "translation": t.tolist(),
         "camera_offset": offset.tolist(), "camera_roll_deg": roll, "camera_tilt_deg": tilt,
     }
     (work / "alignment.json").write_text(json.dumps(alignment, indent=2), encoding="utf-8")
 
-    registered = len(images) / len(p.names)
+    registered = len(images) / total
     reprojection = model.compute_mean_reprojection_error()
     minutes = (time.time() - started) / 60
+    limit_min = LIMITS_BUILD["minutes"] * len(passes)
     median, p90 = stats(residuals)
     near_quarter = abs(roll / 90 - round(roll / 90)) * 90
     checks = [
-        ("snímok v mape", f"{len(images)}/{len(p.names)} ({registered:.0%})", "≥ 90 %",
+        ("snímok v mape", f"{len(images)}/{total} ({registered:.0%})", "≥ 90 %",
          registered >= LIMITS_BUILD["registered"]),
         ("kusov mapy", str(pieces), "1", pieces == LIMITS_BUILD["pieces"]),
         ("reprojekčná chyba", f"{reprojection:.2f} px", "< 1,5 px",
          reprojection < LIMITS_BUILD["reprojection_px"]),
-        ("čas výpočtu", f"{minutes:.1f} min", "≤ 30 min", minutes <= LIMITS_BUILD["minutes"]),
+        ("čas výpočtu", f"{minutes:.1f} min", f"≤ {limit_min:.0f} min", minutes <= limit_min),
         ("otočenie obrazu voči kamere", f"{roll:.1f}° (mimo osi {tilt:.1f}°)", "násobok 90° ± 5°",
          near_quarter <= 5 and tilt <= 5),
     ]
     facts = [
         ("3D bodov", str(model.num_points3D())),
-        ("mierka mapy voči ARCore", f"{s:.4f}"),
+        ("mierka mapy voči ARCore", f"{s:.4f}" + (f" (z {p.folder.name})" if len(passes) > 1 else "")),
         ("odchýlka SfM od ARCore po nasadení", f"medián {median * 100:.1f} cm, "
          f"90. percentil {p90 * 100:.1f} cm, max {residuals.max() * 100:.1f} cm"),
         ("kamera", f"{p.width}×{p.height}, {p.info.get('device', '?')}, "
          f"{p.info.get('camera_configuration', '?')}"),
     ]
-    write_report(work, f"Mapa z {p.folder.name}", checks, facts)
-    draw_plan(work / "plan.png", p, {index[image.name] for image in images})
+    # The other passes: how many of their snapshots joined, and whether their own ARCore agrees
+    # with the map once its origin and heading are fitted. Low agreement there is ARCore's
+    # doing (jumps) or a wrong join; the plan of the first pass cannot show either.
+    for q in passes[1:]:
+        at = {name: i for i, name in enumerate(q.names)}
+        theirs = [image for image in images if image.name in at]
+        line = f"{len(theirs)}/{len(q.names)} snímok v mape"
+        if len(theirs) >= 3:
+            placed = s * np.array([image.projection_center() for image in theirs]) @ R.T + t
+            _, _, close = ransac_yaw(q.centers[[at[image.name] for image in theirs]], placed)
+            line += f", ARCore po fite kurzu a posunu do 25 cm pri {close.mean():.0%} snímok"
+        facts.append((f"prechod {q.folder.name}", line))
+    title = " + ".join(q.folder.name for q in passes)
+    write_report(work, f"Mapa z {title}", checks, facts)
+    draw_plan(work / "plan.png", p, {index[image.name] for image in mine})
     save_map(work / "map.rrd", model, s, R, t, sfm_centers)
     return 0 if all(ok for *_, ok in checks) else 2
 
@@ -722,6 +772,23 @@ def check_pass(check):
     check("páry: nie s kamerou otočenou dozadu",
           not any("00006.jpg" in a or "00006.jpg" in b for a, b in pairs))
 
+    # A second pass in another session, at the very same coordinates: its ARCore origin means
+    # nothing to the first pass, so no pose pair may cross between them.
+    other = root / "frilens-20990101-001500-map1"
+    write_pass(other, [((0.3 * i, 1.4, 0.0), 0.0) for i in range(6)])
+    q = read_pass(other)
+    both = [p, q]
+    pairs = set().union(*(pairs_from_poses(x.names, x.centers, x.forwards, k=2) for x in both))
+    check("spojenie: páry z póz len vnútri prechodu", all(a.split("/")[0] == b.split("/")[0] for a, b in pairs))
+    check("spojenie: meno mapy", map_name(both) == "frilens-20990101-000000-map1+001500-map1")
+    check("spojenie: prechody sa dajú spojiť", check_passes(both) is None)
+    check("spojenie: ten istý prechod dvakrát nie", check_passes([p, p]) is not None)
+    gopro = root / "frilens-20990101-000000-map1-gopro"
+    write_pass(gopro, [((0.0, 1.4, 0.0), 0.0)])
+    (gopro / "frames.csv").write_text((gopro / "frames.csv").read_text(encoding="utf-8")
+                                      .replace("1920,1080", "2028,2704"), encoding="utf-8")
+    check("spojenie: telefón a GoPro nie", check_passes([p, read_pass(gopro)]) is not None)
+
 
 def check_evaluate(check):
     rng = np.random.default_rng(5)
@@ -824,9 +891,9 @@ def main(argv=None):
     parser.add_argument("--selftest", action="store_true", help="overí matematiku bez hloc")
     parser.add_argument("--smoke", action="store_true", help="pustí hloc na vzorke sacre_coeur")
     sub = parser.add_subparsers(dest="command")
-    make = sub.add_parser("build", help="mapa z mapovacieho prechodu")
-    make.add_argument("folder", help="priečinok frilens-…-mapN stiahnutý z telefónu")
-    make.add_argument("--out", help="výstup (predvolene <priečinok>-hloc vedľa neho)")
+    make = sub.add_parser("build", help="mapa z mapovacieho prechodu alebo z viacerých spolu")
+    make.add_argument("folder", nargs="+", help="priečinky frilens-…-mapN; pri viacerých dá mapa metre a osi prvého")
+    make.add_argument("--out", help="výstup (predvolene <prvý>+<ďalšie>-hloc vedľa nich)")
     find = sub.add_parser("localize", help="nájde snímky iného prechodu v mape")
     find.add_argument("map", help="výstup build (…-hloc)")
     find.add_argument("folder", help="priečinok frilens-…-mapN s prechodom na lokalizáciu")

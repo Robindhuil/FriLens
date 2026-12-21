@@ -1,7 +1,7 @@
 # Protokol merania na fakulte: break room a chodby
 
-**Verzia:** 0.4.3-alpha · **Dátum:** 2026-12-21, meranie 2026-12-22 · **Zariadenie:** Xiaomi
-Redmi Note 10 Pro a GoPro HERO13 na spoločnom držiaku · **Stav:** pripravené, meranie neprebehlo
+**Verzia:** 0.4.3-alpha · **Dátum:** 2026-12-21, meranie 2026-12-21 (logy `frilens-20261221-…`) · **Zariadenie:** Xiaomi
+Redmi Note 10 Pro a GoPro HERO13 na spoločnom držiaku · **Stav:** namerané (9 prechodov: break room, chodba A a B po troch), vyhodnocuje sa
 
 Prvé mapovanie na fakulte s tou istou výbavou ako doma
 ([predbežné výsledky](2026-12-12-predbezne-vysledky-mapovania.md)). Odpovedá na dve otázky:
@@ -209,9 +209,9 @@ Mení sa len mapa, takže rozdiel spôsobila ona, a nie iné svetlo alebo iná c
 - mierka proti pásmu,
 - počet chýb veľkých ako rozostup dverí.
 
-**Spojenie máp ešte nie je hotové** (karta „frilens_map.py build z viacerých prechodov“). Pre
-prechody z jednej relácie stačí zlúčiť snímky a `frames.csv` do jedného priečinka: sú v tých
-istých súradniciach a z toho istého telefónu. Prechody z rôznych relácií treba najprv zarovnať.
+**Spojená mapa:** `frilens_map.py build <prechod A> <prechod B>`. Prechody spojí obraz, nie
+ARCore, takže môžu byť aj z rôznych relácií. Na fakulte 2026-12-21 skončil každý prechod
+v inej relácii (prehriatie, reštarty appky), preto sa iné spojenie ani nedá použiť.
 
 **Poradie výpočtu.** Doma trval `build` 17–22 minút na ~300 snímok a `localize` okolo 7 minút.
 

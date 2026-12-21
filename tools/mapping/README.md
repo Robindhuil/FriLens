@@ -104,8 +104,17 @@ $py = "$env:USERPROFILE\frilens-venv\Scripts\python.exe"
 & $py tools\mapping\frilens_map.py --selftest      # matematika bez hloc
 & $py tools\mapping\frilens_map.py --smoke         # hloc na vzorke sacre_coeur (prvýkrát sťahuje váhy)
 & $py tools\mapping\frilens_map.py build <logs>\frilens-…-map1
+& $py tools\mapping\frilens_map.py build <logs>\frilens-A-map1 <logs>\frilens-B-map1   # spojená mapa
 & $py tools\mapping\frilens_map.py localize <logs>\frilens-…-map1-hloc <logs>\frilens-…-map2
 ```
+
+**Spojená mapa** vznikne z viacerých prechodov naraz, aj z rôznych relácií. Snímky všetkých
+idú do jednej rekonštrukcie a spoja sa podľa obrazu: dvojice cez prechody nájde NetVLAD, pózy
+ARCore vyberajú dvojice len vnútri svojho prechodu, lebo iná relácia má iný počiatok a kurz.
+Metre a osi berie mapa z prvého prechodu, takže ten má byť ten najlepší. Výstup je
+`<prvý>+<čas-mapN ďalších>-hloc`. Správa pri každom ďalšom prechode uvádza, koľko jeho snímok
+sa do mapy dostalo a pri koľkých z nich jeho vlastný ARCore po fite kurzu sedí s mapou do
+25 cm (nízke číslo: skoky ARCore alebo zlé spojenie). Telefón a GoPro sa nemiešajú.
 
 `build` píše vedľa prechodu priečinok `…-hloc` s mapou (`sfm/`), nasadením na ARCore
 (`alignment.json`), správou (`report.md`), pôdorysom (`plan.png`: zelené snímky sú v mape,
