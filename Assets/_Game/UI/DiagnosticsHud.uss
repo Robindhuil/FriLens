@@ -241,7 +241,9 @@
 }
 
 /* ── Space for the camera ───────────────────────────────────────────── */
-.gap { flex-grow: 1; min-height: 24px; }
+/* The gap also holds the side column (map, Mark), so it never gets shorter than the column. */
+.gap { flex-grow: 1; min-height: 148px; justify-content: center; align-items: flex-end; }
+.side-buttons { margin-right: 12px; }
 
 /* ── Buttons ────────────────────────────────────────────────────────── */
 .buttons { margin-left: 12px; margin-right: 12px; }
@@ -284,7 +286,6 @@
 .glyph--reanchor     { background-image: url("project://database/Assets/_Game/UI/Icons/reanchor.png"); }
 .glyph--overlay-hide { background-image: url("project://database/Assets/_Game/UI/Icons/overlay-hide.png"); }
 .glyph--overlay-show { background-image: url("project://database/Assets/_Game/UI/Icons/overlay-show.png"); }
-.glyph--mark         { background-image: url("project://database/Assets/_Game/UI/Icons/mark.png"); }
 
 .btn-text {
     font-size: 15px;
@@ -301,10 +302,20 @@
 
 .btn-row { flex-direction: row; margin-top: 10px; }
 .btn--grow { flex-grow: 1; margin-right: 10px; }
-.btn--mark { width: 96px; }
-/* USS has no :last-child, so the gap between the two fixed-width buttons is put
-   on the second one rather than after the first. */
-.btn--drop { width: 96px; margin-left: 10px; }
+.btn--drop { width: 96px; }
+
+/* Side column: large enough to hit by thumb from the edge without looking. */
+.btn--side {
+    width: 104px;
+    height: 64px;
+    border-radius: 32px;
+    margin-bottom: 10px;
+    font-size: 15px;
+    color: var(--ink);
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Fredoka SDF.asset");
+    -unity-font-style: bold;
+}
+.btn--on, .btn--on:hover { background-color: var(--accent); }
 
 /* ── Footer ─────────────────────────────────────────────────────────── */
 .footer-row {
@@ -437,6 +448,7 @@
 .hud--compact .row--walked { padding-top: 6px; padding-bottom: 6px; min-height: 34px; }
 .hud--compact .walked-value { font-size: 24px; }
 .hud--compact .btn { height: 46px; border-radius: 23px; }
+.hud--compact .btn--side { height: 64px; border-radius: 32px; }
 .hud--compact .btn-text { font-size: 14px; }
 .hud--compact .btn-glyph { width: 15px; height: 15px; margin-right: 7px; }
 

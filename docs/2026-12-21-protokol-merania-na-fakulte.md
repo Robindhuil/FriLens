@@ -61,8 +61,9 @@ opakovaní už na mieste nebude.
 - Pásmom zmerať vzdialenosti medzi bodmi. V chodbe treba aspoň jednu dvojicu 10–20 m od seba.
 - Pri prechode sa na každom bode zastaví. Postaviť sa nad bod, stlačiť `Mark` a pomaly otočiť
   telefón asi o 20° doľava a doprava, aby vznikli 2–3 snímky. Snímka vzniká až po pohybe
-  o 30 cm alebo 10°, takže zo státia bez otočenia by žiadna nebola. Číslo `Mark` zapísať do
-  hárku.
+  o 30 cm alebo 10°, takže zo státia bez otočenia by žiadna nebola. Číslo, ktoré `Mark`
+  ukáže na tlačidle, zapísať do hárku. `map` aj `Mark` sú od 0.4.3 pri pravom okraji
+  obrazovky.
 
 Čo body dajú:
 
@@ -135,8 +136,8 @@ Najprv break room. Je ľahší, takže chyba v postupe sa ukáže skoro. Potom c
 3. zvyšné prechody spraviť v novej relácii a zapísať to do hárku. Vyhodnotia sa ako iná
    relácia.
 
-**Strata sledovania.** Ak sledovanie vypadne na viac než 25 s, appka prepne do náhľadu. Je to
-známa chyba `SessionModeController`. Prechod zopakovať a zapísať to.
+**Strata sledovania.** Do 0.4.2 appka po 25 s bez sledovania prepla do náhľadu; 0.4.3 to
+opravuje. Ak sa to aj tak stane, ide o chybu buildu: prechod zopakovať a zapísať to.
 
 **Po lokalite** zavrieť appku, spustiť `tools\pull-logs.ps1` a skontrolovať, že sú na notebooku
 všetky `mapN` aj ich `gopro\`.

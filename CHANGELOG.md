@@ -20,12 +20,23 @@ Opravy po prvom prechode s GoPro
   zaostal za reálnym časom. Prvý prechod s GoPro mal 22 snímok presne 333,3 ms a hodiny
   telefónu sa voči kamere posunuli o 100–190 ms. `SessionLogger` pri štarte zdvihne limit na
   10 s. Týka sa to logu relácie, `frames.csv`, `poses.csv` aj správ pre monitor.
+- **Strata sledovania uprostred behu už neprepne appku do náhľadu.** `SessionModeController`
+  po 25 s v `SessionInitializing` vzdal AR natrvalo, aj keď telefón predtým sledoval. V holej
+  chodbe by to ukončilo mapovací prechod a s opravou hodín vyššie by sa doňho započítalo celé
+  zaseknutie, nie najviac 1/3 s. Limit teraz platí len do prvého sledovania.
 - `frilens_gopro.py`: zhoda času vyradí skoky ARCore nad 10 rad/s (korelácia 0,47 → 0,92) a
   rozchod hodín počíta z 30-sekundových okien po celom prechode, nie len z okrajov. Snímky
   berie len z úseku, ktorý dobré okná pokrývajú.
 - `frilens_gopro.py` ukladá snímky z GoPro otočené o 90° proti smeru hodín, ako telefón na
   výšku. SuperPoint ani LightGlue nie sú voči otočeniu odolné: telefón sa v mape
   z neotočených snímok našiel v 10 % snímok, z otočených v 83 %.
+
+### Changed
+
+- `map` a `Mark` sú vo zvislom stĺpci pri pravom okraji obrazovky, väčšie, aby sa dali stlačiť
+  bez pozerania na stred. Zapnutý `map` svieti žlto. `Mark` ukazuje číslo posledného stlačenia
+  (`Mark 3` = `mark-3` v logu), aby sa dalo zapísať do hárku bez počítania
+  ([protokol merania](docs/2026-12-21-protokol-merania-na-fakulte.md)).
 
 ## [0.4.2-alpha] — nevydané
 

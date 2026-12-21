@@ -801,6 +801,7 @@ namespace FriLens
         {
             m_MarkCount++;
             m_Logger?.MarkEvent($"mark-{m_MarkCount}");
+            m_View.SetMarkCount(m_MarkCount);
         }
     }
 }

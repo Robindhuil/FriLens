@@ -40,7 +40,7 @@ namespace FriLens
         [SerializeField] GameObject m_PreviewRig;
 
         [Tooltip("Seconds of SessionInitializing after which AR is given up on and the app falls "
-            + "back to preview.")]
+            + "back to preview. Only before the first tracking; a later loss never switches.")]
         [SerializeField] float m_InitializingTimeoutSeconds = 25f;
 
         [Header("Development")]
@@ -66,6 +66,7 @@ namespace FriLens
         public bool NeedsArServicesInstall { get; private set; }
 
         float m_InitializingFor;
+        bool m_HasTracked;
 
         IEnumerator Start()
         {
@@ -148,7 +149,12 @@ namespace FriLens
             if (Mode != SessionMode.Ar || m_Override != ModeOverride.Auto)
                 return;
 
-            if (ARSession.state != ARSessionState.SessionInitializing)
+            // Once the phone has tracked, it can do AR. A later loss is a bare corridor or a
+            // covered lens, and switching to preview then would end a mapping pass for good.
+            if (ARSession.state == ARSessionState.SessionTracking)
+                m_HasTracked = true;
+
+            if (m_HasTracked || ARSession.state != ARSessionState.SessionInitializing)
             {
                 m_InitializingFor = 0f;
                 return;

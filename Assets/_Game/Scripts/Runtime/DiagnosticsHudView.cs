@@ -61,6 +61,7 @@ namespace FriLens
         readonly Label m_OverlayText;
         readonly VisualElement m_OverlayGlyph;
         readonly Button m_Mark;
+        readonly Label m_MarkText;
         readonly Button m_Drop;
         readonly Button m_CompactToggle;
         Button m_Ceiling;
@@ -135,6 +136,7 @@ namespace FriLens
             m_OverlayText = m_Root.Q<Label>("btn-overlay-text");
             m_OverlayGlyph = m_Root.Q("btn-overlay-glyph");
             m_Mark = m_Root.Q<Button>("btn-mark");
+            m_MarkText = m_Root.Q<Label>("btn-mark-text");
             m_Drop = m_Root.Q<Button>("btn-drop");
             m_CompactToggle = m_Root.Q<Button>("btn-compact");
 
@@ -374,7 +376,13 @@ namespace FriLens
         public void SetMapping(bool mapping, int saved)
         {
             m_Map.text = mapping ? $"MAP {saved}" : "map";
-            m_Map.EnableInClassList("btn-step--on", mapping);
+            m_Map.EnableInClassList("btn--on", mapping);
+        }
+
+        /// <summary>Číslo posledného Mark, aby sa dalo zapísať do hárku bez počítania.</summary>
+        public void SetMarkCount(int marks)
+        {
+            m_MarkText.text = marks == 0 ? "Mark" : $"Mark {marks}";
         }
 
         /// <summary>Shows the assumed height of the camera above the floor.</summary>

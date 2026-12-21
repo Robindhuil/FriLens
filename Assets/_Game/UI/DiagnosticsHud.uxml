@@ -110,8 +110,18 @@
       </ui:VisualElement>
     </ui:VisualElement>
 
-    <!-- Left empty on purpose: this is where the camera and the overlay show through. -->
-    <ui:VisualElement name="viewport-gap" class="gap" picking-mode="Ignore" />
+    <!-- Kept clear on purpose: the camera and the overlay show through here. Only the side
+         column sits at its right edge. -->
+    <ui:VisualElement name="viewport-gap" class="gap" picking-mode="Ignore">
+      <!-- Mapovanie: map a Mark pri pravom okraji, lebo na stred obrazovky pri chôdzi s držiakom
+           nevidno. -->
+      <ui:VisualElement name="side-buttons" class="side-buttons" picking-mode="Ignore">
+        <ui:Button name="btn-map" class="btn btn--secondary btn--side" text="map" />
+        <ui:Button name="btn-mark" class="btn btn--secondary btn--side" text="">
+          <ui:Label name="btn-mark-text" class="btn-text" text="Mark" />
+        </ui:Button>
+      </ui:VisualElement>
+    </ui:VisualElement>
 
     <!-- Buttons, within thumb reach and large enough to hit without looking. -->
     <ui:VisualElement name="buttons" class="buttons">
@@ -127,10 +137,6 @@
         <ui:Button name="btn-overlay" class="btn btn--secondary btn--grow" text="">
           <ui:VisualElement name="btn-overlay-glyph" class="btn-glyph glyph--overlay-hide" />
           <ui:Label name="btn-overlay-text" class="btn-text" text="Hide overlay" />
-        </ui:Button>
-        <ui:Button name="btn-mark" class="btn btn--secondary btn--mark" text="">
-          <ui:VisualElement class="btn-glyph glyph--mark" />
-          <ui:Label class="btn-text" text="Mark" />
         </ui:Button>
         <!-- Puts a disc on the floor below the camera. A drift test that needs no printed
              marker: walk away, come back, see whether the disc stayed put. -->
@@ -153,8 +159,6 @@
       <ui:Button name="btn-target" class="btn-step btn-wide" text="any" />
       <!-- Nahrávanie relácie ARCore do mp4, aby sa beh dal doma prehrať v telefóne. -->
       <ui:Button name="btn-rec" class="btn-step btn-wide" text="rec" />
-      <!-- Mapovací režim: snímky s pózou do telefónu pre mapu z obrazu (ADR 012). -->
-      <ui:Button name="btn-map" class="btn-step btn-wide" text="map" />
       <!-- Ceilings are off by default: drawn overhead they fill the screen and hide the camera
            image, which is the thing being judged. -->
       <ui:Button name="btn-ceiling" class="btn-step btn-wide" text="strop" />
