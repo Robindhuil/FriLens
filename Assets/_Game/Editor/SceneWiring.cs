@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -18,6 +19,7 @@ namespace FriLens.EditorTools
     public static class SceneWiring
     {
         const string ProbeMaterialPath = "Assets/_Game/Materials/FloorProbe.mat";
+        const string MapMaterialPath = "Assets/_Game/Materials/LiveMap.mat";
 
         [MenuItem("FriLens/Wire Scene")]
         public static void Wire()
@@ -48,7 +50,7 @@ namespace FriLens.EditorTools
                 report.AppendLine($"added FloorProbe to {travel.gameObject.name}");
             }
 
-            var material = LoadOrCreateProbeMaterial(report);
+            var material = LoadOrCreateMaterial(ProbeMaterialPath, new Color(0.06f, 0.72f, 0.51f, 1f), report);
             var navCollider = EnsureNavCollider(report);
 
             Set(probe, "m_Camera", arCamera.transform);
@@ -60,7 +62,9 @@ namespace FriLens.EditorTools
             // The log reads these directly rather than through the HUD, so it keeps recording
             // them even if the HUD fails to build.
             var logger = Object.FindAnyObjectByType<SessionLogger>(FindObjectsInactive.Include);
-            var anchoredRoot = Object.FindAnyObjectByType<AnchoredRoot>(FindObjectsInactive.Include);
+            // Not the live map's: the log's overlay_anchored is about the building.
+            var anchoredRoot = Object.FindObjectsByType<AnchoredRoot>(FindObjectsInactive.Include)
+                .FirstOrDefault(root => root.GetComponent<LiveMap>() == null);
             if (logger != null)
             {
                 Set(logger, "m_FloorProbe", probe);
@@ -145,13 +149,42 @@ namespace FriLens.EditorTools
             Set(capture, "m_Link", link);
             Set(hud, "m_Capture", capture);
             Set(link, "m_Capture", capture);
+            Set(link, "m_Travel", travel);
+
+            // Živá poloha: body mapy z notebooku pod vlastnou kotvou, mimo prekryvu budovy.
+            var live = Object.FindAnyObjectByType<LiveMap>(FindObjectsInactive.Include);
+            if (live == null)
+            {
+                var holder = new GameObject("LiveMap", typeof(LiveMap), typeof(AnchoredRoot));
+                Undo.RegisterCreatedObjectUndo(holder, "Create LiveMap");
+                var points = new GameObject("LiveMapPoints", typeof(MeshFilter), typeof(MeshRenderer));
+                Undo.RegisterCreatedObjectUndo(points, "Create LiveMapPoints");
+                live = holder.GetComponent<LiveMap>();
+                Set(live, "m_Points", points.GetComponent<MeshFilter>());
+                report.AppendLine("added LiveMap and LiveMapPoints");
+            }
+            var mapPoints = (MeshFilter)new SerializedObject(live).FindProperty("m_Points").objectReferenceValue;
+            var mapRenderer = mapPoints.GetComponent<MeshRenderer>();
+            mapRenderer.sharedMaterial = LoadOrCreateMaterial(MapMaterialPath, new Color(1f, 0.67f, 0.24f, 1f), report);
+            mapRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mapRenderer.receiveShadows = false;
+            var mapAnchor = live.GetComponent<AnchoredRoot>();
+            Set(mapAnchor, "m_AnchorManager", anchors);
+            Set(mapAnchor, "m_Root", mapPoints.transform);
+            Set(live, "m_Link", link);
+            Set(live, "m_Travel", travel);
+            Set(live, "m_Logger", logger);
+            Set(live, "m_Camera", arCamera.transform);
+            Set(live, "m_Anchored", mapAnchor);
+            Set(hud, "m_Live", live);
 
             report.AppendLine("wired: probe(camera, anchors, material, nav collider), "
                 + "hud.m_FloorProbe, logger.m_FloorProbe, logger.m_AnchoredRoot, "
                 + "hud.m_Overlays, hud.m_Ceiling, hud.m_Confidence, "
                 + "alignment(travel, continuity), confidence(alignment, travel), "
-                + "link(camera, camera manager, point clouds, logger, capture), "
-                + "capture(camera manager, camera, logger, link), hud.m_Capture");
+                + "link(camera, camera manager, point clouds, logger, capture, travel), "
+                + "capture(camera manager, camera, logger, link), hud.m_Capture, "
+                + "live(link, travel, logger, camera, anchor, points), hud.m_Live");
 
             var scene = hud.gameObject.scene;
             EditorSceneManager.MarkSceneDirty(scene);
@@ -189,27 +222,27 @@ namespace FriLens.EditorTools
         /// <summary>
         /// The discs need to read as instrument marks, not as scenery — unlit, saturated, and
         /// nothing like the overlay's colour, so a disc and the overlay are never confused for
-        /// each other in a photograph taken afterwards.
+        /// each other in a photograph taken afterwards. The points of the live map the same.
         /// </summary>
-        static Material LoadOrCreateProbeMaterial(StringBuilder report)
+        static Material LoadOrCreateMaterial(string path, Color color, StringBuilder report)
         {
-            var existing = AssetDatabase.LoadAssetAtPath<Material>(ProbeMaterialPath);
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (existing != null)
                 return existing;
 
             var shader = Shader.Find("Universal Render Pipeline/Unlit");
             if (shader == null)
             {
-                report.AppendLine("URP Unlit shader not found; probe material not created.");
+                report.AppendLine($"URP Unlit shader not found; {path} not created.");
                 return null;
             }
 
-            var material = new Material(shader) { name = "FloorProbe" };
-            material.SetColor("_BaseColor", new Color(0.06f, 0.72f, 0.51f, 1f));
+            var material = new Material(shader);
+            material.SetColor("_BaseColor", color);
 
-            AssetDatabase.CreateAsset(material, ProbeMaterialPath);
+            AssetDatabase.CreateAsset(material, path);
             AssetDatabase.SaveAssets();
-            report.AppendLine("created " + ProbeMaterialPath);
+            report.AppendLine("created " + path);
             return material;
         }
 

@@ -51,6 +51,7 @@ namespace FriLens
         {
             public int Index;
             public string Row;
+            public string Question;  // for the notebook, null when it does not want this snapshot
             public byte[] Rgb;
             public int Width, Height;
         }
@@ -285,6 +286,10 @@ namespace FriLens
             var row = Row(index, now, position, rotation, m_PendingIntrinsics, image.width, image.height,
                 m_PendingSpeed);
 
+            var question = m_Link != null && m_Link.WantsSnapshot
+                ? m_Link.Question(now, position, rotation, m_PendingIntrinsics, m_Transformation)
+                : null;
+
             var jobs = m_Jobs;
             image.ConvertAsync(new XRCpuImage.ConversionParams(image, TextureFormat.RGB24, m_Transformation),
                 (status, used, data) =>
@@ -297,7 +302,7 @@ namespace FriLens
                             && !jobs.IsAddingCompleted
                             && jobs.TryAdd(new Job
                             {
-                                Index = index, Row = row, Rgb = data.ToArray(),
+                                Index = index, Row = row, Question = question, Rgb = data.ToArray(),
                                 Width = used.outputDimensions.x, Height = used.outputDimensions.y
                             });
                         if (!queued)
@@ -330,6 +335,8 @@ namespace FriLens
                     m_Frames.WriteLine(job.Row);
                     m_Frames.Flush();  // a phone in a pocket gets killed without warning
                     Interlocked.Increment(ref m_Saved);
+                    if (job.Question != null)
+                        m_Link.Ask(job.Question, jpeg);
                 }
                 catch (Exception e)
                 {

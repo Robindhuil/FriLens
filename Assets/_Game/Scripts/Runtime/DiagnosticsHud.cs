@@ -29,6 +29,7 @@ namespace FriLens
         [SerializeField] FloorProbe m_FloorProbe;
         [SerializeField] AlignmentConfidence m_Confidence;
         [SerializeField] MappingCapture m_Capture;
+        [SerializeField] LiveMap m_Live;
 
         [Tooltip("Everything the overlay button switches off, so you can see what is under it. "
             + "Floor and walls; the ceiling has its own switch.")]
@@ -67,6 +68,7 @@ namespace FriLens
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         int m_MarkCount;
+        bool m_LiveShown;
 
         /// <summary>
         /// Whether the ceiling is wanted at all, as opposed to hidden along with everything else.
@@ -264,6 +266,14 @@ namespace FriLens
             if (InPreview)
                 return;
 
+            // In a live test nothing is aligned to markers, so neither the marker state nor
+            // "unverified until the next alignment" means anything: the next answer is the check.
+            if (m_Live != null && m_Live.IsOn)
+            {
+                ShowLivePosition();
+                return;
+            }
+
             // A tracking loss outranks everything else this row could say. If ARCore lost its place
             // and failed to find it again, the overlay is wrong by however far the tester moved
             // while blind, there is no jump in the log to show it, and on screen it looks exactly
@@ -354,6 +364,30 @@ namespace FriLens
                         ValueState.Idle);
                     break;
             }
+        }
+
+        void ShowLivePosition()
+        {
+            if (!m_LiveShown)
+            {
+                // The building model has nothing to sit on here and would only hide the map's
+                // points. The overlay button brings it back.
+                m_LiveShown = true;
+                m_View.SetRowLabel(HudRow.Alignment, "Poloha");
+                m_View.SetAlert(false);
+                m_View.SetOverlayVisible(false);
+                OnOverlayToggled(false);
+            }
+
+            if (!m_Live.IsConnected)
+                m_View.SetRow(HudRow.Alignment, "bez notebooku", ValueState.Bad);
+            else if (m_Live.Missed > 0)
+                m_View.SetRow(HudRow.Alignment, $"nenájdená {m_Live.Missed}×", ValueState.Warn);
+            else if (m_Live.IsPlaced)
+                m_View.SetRow(HudRow.Alignment, $"{m_Live.Inliers} bodov · {m_Live.Delay:F1} s", ValueState.Ok);
+            else
+                m_View.SetRow(HudRow.Alignment,
+                    m_Capture != null && m_Capture.IsCapturing ? "čakám na odpoveď" : "zapni map", ValueState.Idle);
         }
 
         /// <summary>
@@ -801,6 +835,13 @@ namespace FriLens
         {
             m_MarkCount++;
             m_Logger?.MarkEvent($"mark-{m_MarkCount}");
+            if (m_Live != null && m_Live.IsPlaced)
+            {
+                // A row of its own: frilens_eval.py recognises a mark by the whole label.
+                var camera = m_Live.CameraInMap;
+                m_Logger?.MarkEvent($"mark-in-map {m_MarkCount}; pos {Axis(camera.position)}; "
+                    + $"euler {Axis(camera.rotation.eulerAngles)}; missed {m_Live.Missed}");
+            }
             m_View.SetMarkCount(m_MarkCount);
         }
     }

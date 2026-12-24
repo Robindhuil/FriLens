@@ -8,6 +8,25 @@ miesto, kde sa mení.
 Nový build: zdvihnúť `Version` aj `VersionCode`, dopísať riadok sem, spustiť
 `FriLens > Build Android <verzia>`.
 
+## [0.5.0-alpha] — nevydané
+
+Živá poloha z obrazu, na test doma ([návrh](docs/2026-12-24-navrh-ziveho-testu.md)).
+
+### Added
+
+- **Appka sa pýta, kde je.** Keď monitor beží s `--locate <mapa>`, uložená snímka z režimu `map` ide
+  aj do notebooku, najviac jedna naraz. Notebook vráti, kde v súradniciach ARCore mapa leží, a appka
+  tam nakreslí jej body (`LiveMap`, oranžové) pod vlastnou kotvou. Odpoveď, počas ktorej ARCore skočil
+  do iných súradníc, sa zahodí. Bez `--locate` sa appka správa ako doteraz.
+- Riadok *Poloha* na mieste *Alignment*: `412 bodov · 1.1 s`, `nenájdená 3×` alebo `bez notebooku`. Prekryv budovy sa
+  v živom teste sám skryje, tlačidlo ho vráti.
+- V logu má každá odpoveď riadok `vps …` (inliery, oneskorenie, o koľko sa mapa pohla). `Mark` pridá
+  riadok `mark-in-map N` s polohou a natočením telefónu v mape.
+- `frilens_monitor.py live --locate <mapa>`: siete a mapa ostávajú v pamäti, odpoveď trvá asi 1 s
+  a posiela sa medián posledných troch. `frilens_live.py check` to overí na nahranom prechode bez
+  telefónu.
+- `FriLens > Verify Live Map` v editore: správy z notebooku a poloha mapy.
+
 ## [0.4.3-alpha] — nevydané
 
 Opravy po prvom prechode s GoPro
