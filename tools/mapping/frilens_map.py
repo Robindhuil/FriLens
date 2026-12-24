@@ -192,6 +192,57 @@ def pairs_from_poses(names, centers, forwards, k=20):
     return pairs
 
 
+JUMP_M = 1.0           # a longer step at more than JUMP_MPS is ARCore relocating, not walking
+JUMP_MPS = 2.0         # (the corridor passes walk at 1.4 m/s in the 99th percentile)
+
+
+def arcore_segments(times, centers):
+    """The number of the jump-free stretch each snapshot belongs to, from 0.
+
+    In the faculty corridors ARCore jumped by up to 19 m and some stretches came back turned.
+    Inside a stretch its positions hold together, across a jump they say nothing."""
+    step = np.linalg.norm(np.diff(centers, axis=0), axis=1)
+    speed = step / np.maximum(np.diff(times), 1e-3)
+    return np.concatenate([[0], np.cumsum((step > JUMP_M) & (speed > JUMP_MPS))]).astype(int)
+
+
+def pass_pairs(q, segments, bridge=10):
+    """pairs_from_poses inside each stretch, and across every jump the snapshots next to it."""
+    pairs = set()
+    for number in range(segments[-1] + 1):
+        rows = np.flatnonzero(segments == number)
+        if len(rows) > 1:
+            pairs |= pairs_from_poses([q.names[i] for i in rows], q.centers[rows], q.forwards[rows])
+        if number:
+            start = rows[0]
+            pairs |= {tuple(sorted((a, b))) for a in q.names[max(0, start - bridge):start]
+                      for b in q.names[start:start + bridge]}
+    return pairs
+
+
+def longest_segment(segments):
+    """Mask of the stretch with the most snapshots: the one the map takes metres and axes from."""
+    return segments == np.bincount(segments).argmax()
+
+
+PAIR_GATE_M = 3.0      # pairs of one session farther apart than this by ARCore are not matched
+PRIOR_SIGMA_M = 0.3    # how far bundle adjustment may move a snapshot from its ARCore position
+
+
+def gate_pairs(pairs, centers, limit=PAIR_GATE_M):
+    """Drops pairs of one session whose ARCore centers are more than limit apart.
+
+    Retrieval pairs look-alike places: two identical frosted doors 9 m apart outside the
+    faculty break room matched with 75–97 inliers and COLMAP folded the map onto itself
+    (docs/findings/2026-12-22-break-room-zamena-dveri-a-priory.md). centers maps a name to
+    (session, ARCore center); pairs across sessions stay, their poses share no origin."""
+    def keep(a, b):
+        (session_a, center_a), (session_b, center_b) = centers[a], centers[b]
+        return session_a != session_b or np.linalg.norm(center_a - center_b) <= limit
+
+    return {pair for pair in pairs if keep(*pair)}
+
+
 # --- hloc --------------------------------------------------------------------------
 
 
@@ -230,13 +281,18 @@ def read_pairs(path):
         return {tuple(sorted(line.split())) for line in handle if line.strip()}
 
 
-def run_sfm(root, names, work, intrinsics=None, extra_pairs=(), single_camera=True):
+def run_sfm(root, names, work, intrinsics=None, extra_pairs=(), single_camera=True,
+            centers=None, priors=None):
     """Features, pairs (retrieval + extra_pairs), matching and incremental SfM.
 
     single_camera: one phone, one camera configuration, so COLMAP refines one set of
-    intrinsics for all snapshots. Returns (model or None, number of pieces the map fell into)."""
+    intrinsics for all snapshots. centers: {name: (session, ARCore center)} for gate_pairs.
+    priors: {name: ARCore center}, COLMAP position priors, so the map stays in those metres and
+    axes instead of drifting where the images alone are ambiguous.
+    Returns (model or None, number of pieces the map fell into)."""
     import pycolmap
     from hloc import extract_features, match_features, pairs_from_retrieval, reconstruction
+    from hloc.triangulation import estimation_and_geometric_verification, import_features, import_matches
 
     local, global_, matcher = confs()
     work.mkdir(parents=True, exist_ok=True)
@@ -245,6 +301,10 @@ def run_sfm(root, names, work, intrinsics=None, extra_pairs=(), single_camera=Tr
     pairs_from_retrieval.main(descriptors, work / "pairs-retrieval.txt",
                               num_matched=min(10, len(names) - 1))
     pairs = read_pairs(work / "pairs-retrieval.txt") | set(extra_pairs)
+    if centers:
+        before = len(pairs)
+        pairs = gate_pairs(pairs, centers)
+        print(f"párov {before}, po vyradení vzdialených nad {PAIR_GATE_M:g} m {len(pairs)}", flush=True)
     (work / "pairs.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(pairs)), encoding="utf-8")
     matches = match_features.main(matcher, work / "pairs.txt", features=features,
                                   matches=work / "matches.h5")
@@ -253,10 +313,27 @@ def run_sfm(root, names, work, intrinsics=None, extra_pairs=(), single_camera=Tr
     if intrinsics and intrinsics[0] > 0:
         fx, fy, cx, cy = intrinsics
         options = {"camera_model": "OPENCV", "camera_params": f"{fx},{fy},{cx},{cy},0,0,0,0"}
-    model = reconstruction.main(work / "sfm", root, work / "pairs.txt", features, matches,
-                                camera_mode=pycolmap.CameraMode.SINGLE if single_camera
-                                else pycolmap.CameraMode.AUTO, image_list=names,
-                                image_options=options)
+    # hloc's reconstruction.main step by step, to write the priors between import and mapping.
+    sfm = work / "sfm"
+    sfm.mkdir(parents=True, exist_ok=True)
+    database = sfm / "database.db"
+    pycolmap.logging.set_log_destination(pycolmap.logging.INFO, sfm / "colmap.LOG.")
+    reconstruction.create_empty_db(database)
+    reconstruction.import_images(root, database, pycolmap.CameraMode.SINGLE if single_camera
+                                 else pycolmap.CameraMode.AUTO, names, options)
+    image_ids = reconstruction.get_image_ids(database)
+    with pycolmap.Database.open(database) as db:
+        import_features(image_ids, db, features)
+        import_matches(image_ids, db, work / "pairs.txt", matches, None, False)
+        for image in db.read_all_images() if priors else ():
+            if image.name in priors:
+                db.write_pose_prior(pycolmap.PosePrior(
+                    corr_data_id=image.data_id, position=priors[image.name],
+                    position_covariance=np.eye(3) * PRIOR_SIGMA_M ** 2,
+                    coordinate_system=pycolmap.PosePriorCoordinateSystem.CARTESIAN))
+    estimation_and_geometric_verification(database, work / "pairs.txt", False)
+    mapper = {"use_prior_position": True, "use_robust_loss_on_prior_position": False} if priors else None
+    model = reconstruction.run_reconstruction(sfm, database, root, False, mapper)
     models = work / "sfm" / "models"
     pieces = sum(1 for d in models.iterdir() if d.is_dir()) if models.exists() else 0
     return model, pieces
@@ -344,7 +421,9 @@ def build(folders, out=None):
 
     Each pass keeps its own ARCore only for pairs inside it: other sessions have another origin
     and heading, so poses say nothing about pairs across passes; retrieval finds those. The map
-    takes metres and axes from the first pass."""
+    takes metres and axes from the first pass: its ARCore positions are the priors in bundle
+    adjustment, the other passes join by the images. Where ARCore jumped, the stretches between
+    jumps count as separate sessions and only the longest one of the first pass gives priors."""
     started = time.time()
     passes = [read_pass(folder) for folder in folders]
     problem = check_passes(passes)
@@ -354,10 +433,20 @@ def build(folders, out=None):
     p = passes[0]
     work = Path(out) if out else p.folder.parent / f"{map_name(passes)}-hloc"
     names = [name for q in passes for name in q.names]
-    pairs = set().union(*(pairs_from_poses(q.names, q.centers, q.forwards) for q in passes))
+    segments = [arcore_segments(q.times, q.centers) for q in passes]
+    pairs = set().union(*(pass_pairs(q, seg) for q, seg in zip(passes, segments)))
     print(f"{len(names)} snímok z {', '.join(q.folder.name for q in passes)}, výstup {work}", flush=True)
 
-    model, pieces = run_sfm(p.folder.parent, names, work, p.intrinsics, pairs)
+    centers = {name: ((q.folder.name, int(number)) if seg[-1] else q.session, c)
+               for q, seg in zip(passes, segments)
+               for name, c, number in zip(q.names, q.centers, seg)}
+    main_part = longest_segment(segments[0])
+    if segments[0][-1]:
+        print(f"skokov ARCore {segments[0][-1]}, priors z najdlhšieho úseku: "
+              f"{main_part.sum()} z {len(p.names)} snímok", flush=True)
+    model, pieces = run_sfm(p.folder.parent, names, work, p.intrinsics, pairs,
+                            centers=centers, priors={name: c for name, c, use in
+                                                    zip(p.names, p.centers, main_part) if use})
     if model is None or model.num_reg_images() < 3:
         print("CHYBA  nevznikla mapa (menej než 3 zaradené snímky)")
         return 1
@@ -370,7 +459,9 @@ def finish_build(passes, work, model, pieces, started):
     index = {name: i for i, name in enumerate(p.names)}
     images = [model.images[i] for i in model.reg_image_ids()]
     total = sum(len(q.names) for q in passes)
-    mine = [image for image in images if image.name in index]
+    segments = arcore_segments(p.times, p.centers)
+    main_part = longest_segment(segments)
+    mine = [image for image in images if image.name in index and main_part[index[image.name]]]
     if len(mine) < 3:
         print(f"CHYBA  z prvého prechodu sú v mape len {len(mine)} snímky, mapa sa nedá nasadiť na ARCore")
         return 1
@@ -416,6 +507,9 @@ def finish_build(passes, work, model, pieces, started):
         ("kamera", f"{p.width}×{p.height}, {p.info.get('device', '?')}, "
          f"{p.info.get('camera_configuration', '?')}"),
     ]
+    if segments[-1]:
+        facts.append(("skoky ARCore v prvom prechode", f"{segments[-1]}, mierka, odchýlka a otočenie "
+                      f"sú z najdlhšieho úseku ({main_part.sum()} z {len(p.names)} snímok)"))
     # The other passes: how many of their snapshots joined, and whether their own ARCore agrees
     # with the map once its origin and heading are fitted. Low agreement there is ARCore's
     # doing (jumps) or a wrong join; the plan of the first pass cannot show either.
@@ -430,7 +524,7 @@ def finish_build(passes, work, model, pieces, started):
         facts.append((f"prechod {q.folder.name}", line))
     title = " + ".join(q.folder.name for q in passes)
     write_report(work, f"Mapa z {title}", checks, facts)
-    draw_plan(work / "plan.png", p, {index[image.name] for image in mine})
+    draw_plan(work / "plan.png", p, {index[image.name] for image in images if image.name in index})
     save_map(work / "map.rrd", model, s, R, t, sfm_centers)
     return 0 if all(ok for *_, ok in checks) else 2
 
@@ -859,7 +953,33 @@ def check_camera_offset(check):
     check("offset: neznámy telefón nič", camera_offset_for(logs, ("Phone C", "Portrait", "MirrorX")) is None)
 
 
-SELFTESTS = (check_math, check_pass, check_evaluate, check_camera_offset)
+def check_gate(check):
+    centers = {"a": ("s1", np.zeros(3)), "b": ("s1", np.array([5.0, 0, 0])),
+               "c": ("s1", np.array([2.0, 0, 0])), "d": ("s2", np.array([9.0, 0, 0]))}
+    kept = gate_pairs({("a", "b"), ("a", "c"), ("a", "d")}, centers)
+    check("páry: v jednej relácii nad 3 m preč, do 3 m a naprieč reláciami ostávajú",
+          kept == {("a", "c"), ("a", "d")})
+
+
+def check_segments(check):
+    times = np.arange(8) * 0.5
+    walk = np.array([[0.5 * i, 0, 0] for i in range(8)])
+    check("skoky: chôdza je jeden úsek", not arcore_segments(times, walk).any())
+    jumped = walk + np.array([[0, 0, 19.0 if i >= 5 else 0] for i in range(8)])
+    segments = arcore_segments(times, jumped)
+    check("skoky: skok o 19 m delí prechod", segments.tolist() == [0, 0, 0, 0, 0, 1, 1, 1])
+    check("skoky: priors z najdlhšieho úseku", longest_segment(segments).tolist() == [True] * 5 + [False] * 3)
+    slow = times.copy()
+    slow[5:] += 60
+    check("skoky: dlhá pauza bez rýchleho posunu nie je skok", not arcore_segments(slow, walk).any())
+    q = Pass(Path("s-map1"), [f"s-map1/{i}.jpg" for i in range(8)], times, jumped, [np.eye(3)] * 8,
+             np.tile([0.0, 0, 1], (8, 1)), (1, 1, 1, 1), 1, 1, {})
+    pairs = pass_pairs(q, segments, bridge=1)
+    check("skoky: cez skok ide len most susedných snímok",
+          {(a, b) for a, b in pairs if (int(a[7]) < 5) != (int(b[7]) < 5)} == {("s-map1/4.jpg", "s-map1/5.jpg")})
+
+
+SELFTESTS = (check_math, check_pass, check_evaluate, check_camera_offset, check_gate, check_segments)
 
 
 def selftest():
