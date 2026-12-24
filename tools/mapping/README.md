@@ -155,6 +155,33 @@ Párovanie beží bez procesov `DataLoader`: na Windows si každý nahrá celý 
 otvoreného Unity to vyčerpalo stránkovací súbor (`WinError 1455`). Ak sa hlásenie vráti pri
 veľkej mape, treba zavrieť Unity alebo zväčšiť stránkovací súbor.
 
+## Živá poloha
+
+Telefón pošle snímku, notebook ju nájde v mape a vráti, kde v súradniciach ARCore mapa leží
+([návrh](../../docs/2026-12-24-navrh-ziveho-testu.md)). Počíta to
+[`frilens_live.py`](frilens_live.py), spúšťa sa cez monitor:
+
+```powershell
+& $py tools\mapping\frilens_monitor.py live --locate <…-hloc>          # monitor aj odpovedá na snímky
+& $py tools\mapping\frilens_live.py --selftest                         # logika bez hloc a bez telefónu
+& $py tools\mapping\frilens_live.py check <…-hloc> <prechod>           # nahraný prechod proti localize
+& $py tools\mapping\frilens_live.py check <…-hloc> <prechod> --port --seconds 60   # to isté cez bežiaci monitor
+```
+
+Nahratie sietí a mapy trvá asi 15 s, až potom sa monitor začne pripájať. V Rerune sa po prvej
+nájdenej snímke ukážu body mapy (oranžové), v stave pribudne riadok *poloha* a vedľa logov sa píše
+`<log>-map<n>-live.csv`: čo telefón dostal a kde v mape kamera bola. Appka sa pýta od verzie
+0.5.0-alpha, a len pri zapnutom `map`.
+
+`check` potrebuje hotový `localize` toho istého prechodu v tej istej mape a s ním sa porovná. Bez
+`--port` počíta každú snímku, asi 1 s na jednu. S `--port` sa tvári ako telefón v reálnom čase, takže
+sa na snímky, ktoré pribudnú počas čakania na odpoveď, nepýta. Návratový kód 2 znamená, že niektorá
+hranica neprešla. V dlhej chodbe nemusí prejsť prekryv: porovnáva sa s ARCore cez celý prechod a ten
+tam driftuje o desiatky centimetrov.
+
+Otočenie obrazu voči kamere sa berie z najlepšej mapy toho telefónu, ako v `localize`. Bez mapy
+z neho monitor na snímky neodpovie polohou a dôvod napíše do varovaní.
+
 ## GoPro ako druhá kamera
 
 GoPro HERO13 na jednom držiaku s telefónom: telefón robí ARCore a monitor ako doteraz, GoPro

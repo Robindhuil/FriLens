@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Live monitor of a FriLens mapping pass, drawn in Rerun.
 
-    python tools/mapping/frilens_monitor.py live
+    python tools/mapping/frilens_monitor.py live [--locate <logs>/frilens-…-map1-hloc]
     python tools/mapping/frilens_monitor.py replay C:/.../frilens-20261003-134724.csv
     python tools/mapping/frilens_monitor.py demo
     python tools/mapping/frilens_monitor.py --selftest
 
 live listens on 127.0.0.1:47800, keeps `adb reverse` set up so the phone reaches it over
 the cable, and draws what FriLens sends (protocol.py). replay draws an old session log.
-demo pretends to be a phone, to try live without one.
+demo pretends to be a phone, to try live without one. With --locate the monitor also answers
+the phone's snapshots with the position of the map (frilens_live.py).
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import glob
 import math
 import os
@@ -170,7 +172,9 @@ TIMELINE = "telefon"
 # Not Rerun's default 9876: Blender's MCP add-on listens on 127.0.0.1:9876 on this notebook and
 # a client sent there talks to Blender instead of the viewer ("h2 protocol error").
 VIEWER_PORT = 9877
-BLUE, RED, WHITE, GREY = (80, 160, 255), (230, 60, 60), (255, 255, 255), (190, 190, 190)
+BLUE, RED, WHITE, GREY, MAP = (80, 160, 255), (230, 60, 60), (255, 255, 255), (190, 190, 190), (255, 170, 60)
+LIVE_COLUMNS = (["id", "time_s", "gen", "ok", "inliers", "ms", "px", "py", "pz", "qx", "qy", "qz", "qw",
+                 "cx", "cy", "cz"] + [f"r{a}{b}" for a in range(3) for b in range(3)])
 LOGS = os.path.join(os.path.expanduser("~"), "Documents", "Robin", "unity", "frilens", "logs")
 
 BLUEPRINT = rrb.Blueprint(
@@ -252,6 +256,7 @@ class Scene:
         self.log = None
         self._spawned = False
         self.gopro = None  # gopro.GoPro when the monitor drives a camera
+        self.live = None   # frilens_live.Live when the monitor answers where the phone is
         self._start(rrd_path)
 
     def _start(self, rrd_path, recording_id=None):
@@ -289,6 +294,7 @@ class Scene:
         self.t = 0.0
         self._lost_since = None
         self._last_p = None
+        self._map_drawn = False
         self._coverage_at = -1e9
         self._status_at = -1e9
 
@@ -368,6 +374,7 @@ class Scene:
              "tracking": self.tracking, "cable_s": self.cable_s, "ang": self.ang, "sharp": self.sharp,
              "bat": s.get("bat"), "chg": s.get("chg"), "temp": s.get("temp"), "therm": s.get("therm"),
              "free": s.get("free"), "fps": s.get("fps"),
+             "place": self.live.line() if self.live else None,
              "gopro": self.gopro.line() if self.gopro else None}
         if self._lost_since is not None:
             f["lost_now_s"] = self.t - self._lost_since
@@ -384,6 +391,28 @@ class Scene:
             self.coverage.add_view(p[0], p[2], f[0], f[2])
             self.passes.snap(p[0], p[2], f[0], f[2])
         self.snap_count += 1
+
+    def placed(self, question, answer, pose):
+        """One answered snapshot: the map where the phone was told to draw it, and a row of
+        <pass>-live.csv with the camera in the map (axes of localize's results.csv)."""
+        rr.set_time(TIMELINE, duration=question.get("time", self.t))
+        if answer["ok"]:
+            if not self._map_drawn:  # not before the first answer: nobody knows where it lies
+                rr.log("world/map", rr.Points3D(self.live.cloud, radii=0.012, colors=[MAP]), static=True)
+                self._map_drawn = True
+            rr.log("world/map", rr.Transform3D(translation=answer["p"], quaternion=rr.Quaternion(xyzw=answer["q"])))
+        if self.log is None:
+            return
+        path = os.path.join(self.summary_dir, f"{self.log}-map{(self.stat_last.get('map') or {}).get('n', 0)}-live.csv")
+        new = not os.path.exists(path)
+        with open(path, "a", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle)
+            if new:
+                writer.writerow(LIVE_COLUMNS)
+            where = [*answer["p"], *answer["q"]] if answer["ok"] else [""] * 7
+            camera = [f"{v:.6f}" for v in (*pose[0], *pose[1].ravel())] if pose else [""] * 12
+            writer.writerow([answer["id"], question.get("time"), answer["gen"], int(answer["ok"]),
+                             answer["inl"], answer["ms"], *where, *camera])
 
     def stat(self, t, s):
         if s.get("log") and s["log"] != self.log:
@@ -496,7 +525,7 @@ def listen(port):
     return server
 
 
-def dispatch(scene, alerts, header, blob, counts, gopro=None):
+def dispatch(scene, alerts, header, blob, counts, gopro=None, live=None):
     """One message from the phone. Returns its time, so warnings can be placed on the timeline."""
     kind = header.get("t")
     t = float(header.get("time", 0.0))
@@ -521,15 +550,22 @@ def dispatch(scene, alerts, header, blob, counts, gopro=None):
         found = alerts.sharpness(t, scene.preview(t, blob))
     elif kind == "points":
         scene.points(t, blob)
+    elif kind == "ask" and live is not None:
+        live.ask(header, blob)
     # anything else: a newer phone may send more than this monitor knows; ignore it
     if gopro is not None:
         found = [*found, *gopro.drain()]
+    if live is not None:
+        for question, answer, pose, error in live.drain():
+            scene.placed(question, answer, pose)
+            if error:
+                found = [*found, ("ERROR", error)]
     for level, text in found:
         scene.alert(t, level, text)
     return t
 
 
-def receive(connection, scene, alerts, counts, gopro=None):
+def receive(connection, scene, alerts, counts, gopro=None, live=None):
     """One phone connection, until it closes or the stream breaks."""
     connection.settimeout(0.5)
     reader = Reader()
@@ -554,14 +590,14 @@ def receive(connection, scene, alerts, counts, gopro=None):
             scene.alert(phone_t, level, text)
         try:
             for header, blob in reader.feed(data):
-                phone_t = dispatch(scene, alerts, header, blob, counts, gopro)
+                phone_t = dispatch(scene, alerts, header, blob, counts, gopro, live)
         except (ValueError, KeyError, TypeError) as error:
             scene.alert(phone_t, "ERROR", f"rozbitá správa, spojenie sa zahodí: {error!r}")
             break
     return phone_t
 
 
-def serve(scene, server, alerts, adb=None, once=False, counts=None, gopro=None):
+def serve(scene, server, alerts, adb=None, once=False, counts=None, gopro=None, live=None):
     """Takes the phone again after every disconnect; keeps adb reverse alive meanwhile."""
     counts = {} if counts is None else counts
     port = server.getsockname()[1]
@@ -582,7 +618,9 @@ def serve(scene, server, alerts, adb=None, once=False, counts=None, gopro=None):
             continue
         print("telefón pripojený", flush=True)
         with connection:
-            phone_t = receive(connection, scene, alerts, counts, gopro)
+            if live is not None:
+                live.connected(connection)
+            phone_t = receive(connection, scene, alerts, counts, gopro, live)
         scene.alert(phone_t, "WARN", "spojenie s telefónom skončilo")
         if once:
             return counts
@@ -876,9 +914,62 @@ def check_gopro_link(check):
     check("gopro v monitore: riadok v stave", line == "nahráva 00:03")
 
 
+def check_locate_link(check):
+    """The phone asks over a real port, the answer comes back and is written down."""
+    class FakeLive:
+        cloud = np.ones((4, 3), "<f4")
+
+        def __init__(self):
+            self.done = []
+
+        def connected(self, connection):
+            self.connection = connection
+
+        def ask(self, header, jpeg):
+            ok = jpeg == b"znama"
+            answer = {"t": "place", "id": header["id"], "gen": 0, "ok": ok, "inl": 300 if ok else 3, "ms": 900}
+            if ok:
+                answer |= {"p": [1.0, 0.0, 2.0], "q": [0.0, 0.0, 0.0, 1.0]}
+            self.connection.sendall(encode(answer))
+            self.done.append((header, answer, (np.zeros(3), np.eye(3)) if ok else None, None if ok else "zlá otázka"))
+
+        def drain(self):
+            out, self.done = self.done, []
+            return out
+
+        def line(self):
+            return "300 bodov, 0.9 s"
+
+    directory = tempfile.mkdtemp(prefix="frilens-monitor-")
+    scene = Scene(rrd_path=os.path.join(directory, "l.rrd"), viewer=False, summary_dir=directory)
+    scene.live = FakeLive()
+    server = listen(0)
+    worker = threading.Thread(target=serve, args=(scene, server, Alerts()),
+                              kwargs={"once": True, "live": scene.live}, daemon=True)
+    worker.start()
+    got, reader = [], Reader()
+    with socket.create_connection(("127.0.0.1", server.getsockname()[1]), timeout=5) as sock:
+        sock.sendall(encode({"t": "stat", "time": 1.0, "log": "frilens-l", "map": {"on": True, "n": 2}}))
+        for number, jpeg in enumerate((b"znama", b"neznama")):
+            sock.sendall(encode({"t": "ask", "id": number, "time": 1.5 + number}, jpeg))
+        while len(got) < 2:
+            got += reader.feed(sock.recv(1 << 16))
+    worker.join(timeout=20)
+    line = scene.status_fields()["place"]
+    scene.close()
+    server.close()
+    with open(os.path.join(directory, "frilens-l-map2-live.csv"), encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    check("poloha: odpovede idú späť tým istým spojením", [h["ok"] for h, _ in got] == [True, False])
+    check("poloha: záznam má nájdenú aj nenájdenú", [r["ok"] for r in rows] == ["1", "0"]
+          and rows[0]["pz"] == "2.0" and float(rows[0]["r11"]) == 1 and rows[1]["px"] == "" and rows[1]["r22"] == "")
+    check("poloha: chyba ide do varovaní", ("ERROR", "zlá otázka") in scene.alerts)
+    check("poloha: riadok v stave", line in status_markdown({"place": line}))
+
+
 SELFTESTS = (check_protocol, check_orientation, check_coverage, check_alerts, check_passes,
              check_replay,
-             check_live, check_session, check_gopro_link, check_gopro)
+             check_live, check_session, check_gopro_link, check_locate_link, check_gopro)
 
 
 def selftest():
@@ -918,6 +1009,8 @@ def main(argv=None):
     live.add_argument("--blur", type=float, default=10.0, help="prah ostrosti náhľadu (480 px)")
     live.add_argument("--gopro", nargs="?", const="auto", metavar="IP",
                       help="ovláda GoPro cez USB s každým prechodom; bez IP ju nájde sama")
+    live.add_argument("--locate", metavar="MAPA",
+                      help="hľadá snímky telefónu v tejto mape (…-hloc) a posiela mu jej polohu")
     fake = sub.add_parser("demo", help="tvári sa ako telefón, na skúšku bez telefónu")
     fake.add_argument("--port", type=int, default=PORT)
     fake.add_argument("--seconds", type=float, default=40.0)
@@ -940,9 +1033,18 @@ def main(argv=None):
             print("adb sa nenašiel; v Unity Hube treba modul Android Build Support",
                   file=sys.stderr)
             return 1
+        locating = None
+        if args.locate:
+            if not os.path.exists(os.path.join(args.locate, "alignment.json")):
+                print(f"{args.locate} nie je hotová mapa, chýba alignment.json", file=sys.stderr)
+                return 1
+            from frilens_live import Live  # torch and hloc, only when needed
+            print("nahrávam siete a mapu, asi 15 s", flush=True)
+            locating = Live(args.locate)
         rrd = args.rrd or os.path.join(LOGS, time.strftime("monitor-%Y%m%d-%H%M%S.rrd"))
         os.makedirs(os.path.dirname(os.path.abspath(rrd)), exist_ok=True)
         scene = Scene(rrd_path=rrd)
+        scene.live = locating
         gopro = None
         if args.gopro:
             ip = find_camera() if args.gopro == "auto" else args.gopro
@@ -954,7 +1056,7 @@ def main(argv=None):
             scene.gopro = gopro
             print(f"GoPro na {ip}", flush=True)
         try:
-            serve(scene, listen(args.port), Alerts(blur=args.blur), adb=adb, gopro=gopro)
+            serve(scene, listen(args.port), Alerts(blur=args.blur), adb=adb, gopro=gopro, live=locating)
         except KeyboardInterrupt:
             pass
         finally:

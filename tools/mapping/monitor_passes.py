@@ -189,6 +189,8 @@ def status_markdown(f):
             tracking += f" · posledná strata pred {mmss(f['lost_ago_s'])} ({f['lost_len_s']:.1f} s)"
     rows.append(("sledovanie", tracking))
     rows.append(("kábel", f"ok · výpadky spolu {f['cable_s']:.0f} s" if f.get("cable_s") else "ok"))
+    if f.get("place"):
+        rows.append(("poloha", f["place"]))
     if f.get("gopro"):
         rows.append(("GoPro", f["gopro"]))
     phone = []
