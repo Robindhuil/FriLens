@@ -4,6 +4,7 @@
     python tools/mapping/frilens_map.py build    <logs>/frilens-20261215-183000-map1
     python tools/mapping/frilens_map.py build    <logs>/frilens-…-map1 <logs>/frilens-…-map1   (spojená mapa)
     python tools/mapping/frilens_map.py localize <logs>/frilens-20261215-183000-map1-hloc <logs>/frilens-20261215-183000-map2
+    python tools/mapping/frilens_map.py place    <logs>/frilens-20261215-183000-map1-hloc   (nasadenie hotovej mapy znova)
     python tools/mapping/frilens_map.py --selftest
     python tools/mapping/frilens_map.py --smoke
 
@@ -14,15 +15,19 @@ Coordinates. FriLens logs Unity poses: left-handed, Y up, the camera looking alo
 is right-handed, the camera looking along +Z with Y down. Flipping Y (S) turns one into the
 other for the world and the camera alike. The JPEG is in the sensor's orientation, not the
 screen's, so the image camera differs from the Unity camera by a fixed roll; build measures
-it (camera_roll_deg) instead of assuming it, and aligns the map by camera centres only.
+it (camera_roll_deg) instead of assuming it. The map's tilt comes from the camera rotations,
+its heading, shift and scale from the camera centres.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
+import io
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -69,23 +74,24 @@ def umeyama(src, dst, scale=True):
     return s, R, mu_d - s * R @ mu_s
 
 
-def align(src, dst):
-    """Umeyama, refitted once without the points that missed by over 3× the median."""
-    s, R, t = umeyama(src, dst)
-    residuals = np.linalg.norm(s * src @ R.T + t - dst, axis=1)
-    keep = residuals <= max(3 * float(np.median(residuals)), 0.05)
-    if keep.sum() >= 3:
-        s, R, t = umeyama(src[keep], dst[keep])
-        residuals = np.linalg.norm(s * src @ R.T + t - dst, axis=1)
-    return s, R, t, residuals
-
-
 def fit_yaw(src, dst):
     """dst ≈ R · src + t with R a turn about the vertical Y: 2D Umeyama on (x, z), offset in y."""
     _, R2, t2 = umeyama(src[:, [0, 2]], dst[:, [0, 2]], scale=False)
     R = np.array([[R2[0, 0], 0, R2[0, 1]], [0, 1, 0], [R2[1, 0], 0, R2[1, 1]]])
     t = np.array([t2[0], float((dst[:, 1] - src[:, 1]).mean()), t2[1]])
     return R, t
+
+
+def align(src, dst):
+    """Scale, turn about the vertical and shift of an already level src, refitted once without
+    the points that missed by over 3× the median. Returns (s, R, t, residuals)."""
+    keep = np.ones(len(src), bool)
+    for _ in range(2):
+        s, _, _ = umeyama(src[keep][:, [0, 2]], dst[keep][:, [0, 2]])
+        R, t = fit_yaw(s * src[keep], dst[keep])
+        residuals = np.linalg.norm(s * src @ R.T + t - dst, axis=1)
+        keep = residuals <= max(3 * float(np.median(residuals)), 0.05)
+    return s, R, t, residuals
 
 
 def ransac_yaw(src, dst, threshold=0.25, iterations=500, seed=0):
@@ -104,12 +110,37 @@ def ransac_yaw(src, dst, threshold=0.25, iterations=500, seed=0):
     return R, t, inliers
 
 
-def camera_offset(arcore, image):
-    """The fixed rotation with image_R ≈ arcore_R · offset, averaged over frames (SVD)."""
-    M = sum(a.T @ b for a, b in zip(arcore, image))
+def nearest_rotation(M):
+    """The rotation closest to M (SVD)."""
     U, _, Vt = np.linalg.svd(M)
-    D = np.diag([1.0, 1.0, float(np.sign(np.linalg.det(U @ Vt)))])
-    return U @ D @ Vt
+    return U @ np.diag([1.0, 1.0, float(np.sign(np.linalg.det(U @ Vt)))]) @ Vt
+
+
+def camera_offset(arcore, image):
+    """The fixed rotation with image_R ≈ arcore_R · offset, averaged over frames."""
+    return nearest_rotation(sum(a.T @ b for a, b in zip(arcore, image)))
+
+
+def level_pieces(pieces, iterations=200):
+    """The rotation that levels each piece of the map, from camera rotations alone.
+
+    pieces: [(ARCore, SfM)], world_from_camera stacks (n, 3, 3) of the same snapshots. ARCore
+    knows gravity and keeps it across its jumps. Camera centres do not: in a straight corridor
+    they lie on a line, the turn about it stays open and maps came out tilted by up to 44°
+    (docs/findings/2026-12-24-chodby-naklon-mapy-a-dva-smery.md).
+    Solves arcore · X ≈ R · sfm in turns for the R of each piece and for X, the camera offset
+    they share. The heading of R is arbitrary, it has to come from the centres."""
+    best = None
+    for roll in np.radians([0, 90, 180, 270]):
+        X = np.array([[math.cos(roll), -math.sin(roll), 0], [math.sin(roll), math.cos(roll), 0], [0, 0, 1]])
+        for _ in range(iterations):
+            turns = [nearest_rotation(np.einsum("nij,jk,nlk->il", a, X, b)) for a, b in pieces]
+            X = nearest_rotation(sum(np.einsum("nji,jk,nkl->il", a, R, b)
+                                     for (a, b), R in zip(pieces, turns)))
+        agreement = sum(np.einsum("nij,jk,nlk,il->", a, X, b, R) for (a, b), R in zip(pieces, turns))
+        if best is None or agreement > best[0]:
+            best = agreement, turns
+    return best[1]
 
 
 def roll_degrees(offset):
@@ -289,7 +320,7 @@ def run_sfm(root, names, work, intrinsics=None, extra_pairs=(), single_camera=Tr
     intrinsics for all snapshots. centers: {name: (session, ARCore center)} for gate_pairs.
     priors: {name: ARCore center}, COLMAP position priors, so the map stays in those metres and
     axes instead of drifting where the images alone are ambiguous.
-    Returns (model or None, number of pieces the map fell into)."""
+    Returns load_models(work), empty when nothing came out."""
     import pycolmap
     from hloc import extract_features, match_features, pairs_from_retrieval, reconstruction
     from hloc.triangulation import estimation_and_geometric_verification, import_features, import_matches
@@ -333,14 +364,31 @@ def run_sfm(root, names, work, intrinsics=None, extra_pairs=(), single_camera=Tr
                     coordinate_system=pycolmap.PosePriorCoordinateSystem.CARTESIAN))
     estimation_and_geometric_verification(database, work / "pairs.txt", False)
     mapper = {"use_prior_position": True, "use_robust_loss_on_prior_position": False} if priors else None
+    shutil.rmtree(sfm / "models", ignore_errors=True)  # pieces of an earlier build in this folder
     model = reconstruction.run_reconstruction(sfm, database, root, False, mapper)
-    models = work / "sfm" / "models"
-    pieces = sum(1 for d in models.iterdir() if d.is_dir()) if models.exists() else 0
-    return model, pieces
+    return load_models(work) if model is not None else []
 
 
-def locate(model, map_work, root, names, camera, out, ransac_px=12):
-    """Finds each image in the map. Returns {name: (cam_from_world or None, inliers)}.
+MIN_PIECE = 10         # COLMAP also leaves pieces of 2–5 snapshots behind, those are not a map
+
+
+def load_models(work):
+    """The pieces COLMAP could not join, largest first: [(folder relative to work, model)].
+
+    hloc keeps the largest in sfm/ and leaves the others in sfm/models/. In a corridor the way
+    there and the way back can end up apart, each with half of the snapshots."""
+    import pycolmap
+
+    others = [(folder.relative_to(work).as_posix(), pycolmap.Reconstruction(folder))
+              for folder in sorted((work / "sfm" / "models").glob("*")) if (folder / "images.bin").exists()]
+    others = [piece for piece in others if piece[1].num_reg_images() >= MIN_PIECE]
+    return [("sfm", pycolmap.Reconstruction(work / "sfm"))] + sorted(
+        others, key=lambda piece: -piece[1].num_reg_images())
+
+
+def locate(models, map_work, root, names, camera, out, ransac_px=12):
+    """Finds each image in the pieces of the map and keeps the one with the most inliers.
+    Returns {name: (cam_from_world or None, inliers, index of the model)}.
 
     camera: one pycolmap.Camera for all, or a dict name -> camera."""
     from hloc import extract_features, match_features, pairs_from_retrieval
@@ -357,14 +405,18 @@ def locate(model, map_work, root, names, camera, out, ransac_px=12):
                                   matches=out / "matches.h5", features_ref=map_work / "features.h5")
 
     retrieval = parse_retrieval(out / "pairs.txt")
-    ids = {image.name: image_id for image_id, image in model.images.items() if image.has_pose}
-    localizer = QueryLocalizer(model, {"estimation": {"ransac": {"max_error": ransac_px}}})
+    pieces = [(QueryLocalizer(model, {"estimation": {"ransac": {"max_error": ransac_px}}}),
+               {image.name: image_id for image_id, image in model.images.items() if image.has_pose})
+              for model in models]
     found = {}
     for name in names:
-        db = [ids[n] for n in retrieval.get(name, []) if n in ids]
         cam = camera[name] if isinstance(camera, dict) else camera
-        ret = pose_from_cluster(localizer, name, cam, db, features, matches)[0] if db else None
-        found[name] = (ret["cam_from_world"], int(ret["num_inliers"])) if ret else (None, 0)
+        found[name] = (None, 0, 0)
+        for number, (localizer, ids) in enumerate(pieces):
+            db = [ids[n] for n in retrieval.get(name, []) if n in ids]
+            ret = pose_from_cluster(localizer, name, cam, db, features, matches)[0] if db else None
+            if ret and int(ret["num_inliers"]) > found[name][1]:
+                found[name] = (ret["cam_from_world"], int(ret["num_inliers"]), number)
     return found
 
 
@@ -378,15 +430,16 @@ def smoke():
     work = Path(tempfile.mkdtemp(prefix="frilens-map-smoke-"))
     started = time.time()
     # Photographs from different cameras: one set of intrinsics each, not one for all.
-    model, pieces = run_sfm(root, names, work, single_camera=False)
-    if model is None:
+    models = run_sfm(root, names, work, single_camera=False)
+    if not models:
         print("CHYBA  rekonštrukcia nevrátila mapu")
         return 1
+    model = models[0][1]
     cameras = {image.name: image.camera for image in model.images.values() if image.has_pose}
     queries = [n for n in names if n in cameras][:3]
-    found = locate(model, work, root, queries, cameras, work / "localize")
-    located = sum(1 for pose, inliers in found.values() if pose is not None and inliers >= 50)
-    print(f"mapa: {model.num_reg_images()}/{len(names)} snímok, {pieces} kus(y), "
+    found = locate([model], work, root, queries, cameras, work / "localize")
+    located = sum(1 for pose, inliers, _ in found.values() if pose is not None and inliers >= 50)
+    print(f"mapa: {model.num_reg_images()}/{len(names)} snímok, {len(models)} kus(y), "
           f"{model.num_points3D()} bodov, reprojekcia {model.compute_mean_reprojection_error():.2f} px")
     print(f"lokalizácia: {located}/3 snímok s aspoň 50 inliermi")
     print(f"čas {time.time() - started:.0f} s, výstup {work}")
@@ -444,33 +497,73 @@ def build(folders, out=None):
     if segments[0][-1]:
         print(f"skokov ARCore {segments[0][-1]}, priors z najdlhšieho úseku: "
               f"{main_part.sum()} z {len(p.names)} snímok", flush=True)
-    model, pieces = run_sfm(p.folder.parent, names, work, p.intrinsics, pairs,
-                            centers=centers, priors={name: c for name, c, use in
-                                                    zip(p.names, p.centers, main_part) if use})
-    if model is None or model.num_reg_images() < 3:
-        print("CHYBA  nevznikla mapa (menej než 3 zaradené snímky)")
+    models = run_sfm(p.folder.parent, names, work, p.intrinsics, pairs,
+                     centers=centers, priors={name: c for name, c, use in
+                                              zip(p.names, p.centers, main_part) if use})
+    if not models:
+        print("CHYBA  nevznikla mapa")
         return 1
-    return finish_build(passes, work, model, pieces, started)
+    return finish_build(passes, work, models, (time.time() - started) / 60)
 
 
-def finish_build(passes, work, model, pieces, started):
-    """Everything after SfM: alignment to ARCore of the first pass, camera roll, report, plan, .rrd."""
+def place(work):
+    """Puts a finished map on ARCore again and rewrites its report, without computing the map."""
+    work = Path(work)
+    alignment = json.loads((work / "alignment.json").read_text(encoding="utf-8"))
+    report = json.loads((work / "report.json").read_text(encoding="utf-8"))
+    minutes = next(float(c["value"].split()[0]) for c in report["checks"] if c["name"] == "čas výpočtu")
+    folders = alignment.get("passes", [alignment["map_pass"]])
+    passes = [read_pass(Path(alignment["images_root"]) / folder) for folder in folders]
+    return finish_build(passes, work, load_models(work), minutes)
+
+
+def place_pieces(p, use, models):
+    """Each piece of the map on ARCore of pass p by its own snapshots; use masks the trusted ones.
+
+    Returns (placements, residuals, offset, where): placements as alignment.json holds them,
+    residuals per piece in metres, the camera offset over all of them, and {name: placed centre}
+    of every snapshot in the map. A piece with fewer than MIN_PIECE trusted snapshots is left out."""
+    index = {name: i for i, name in enumerate(p.names) if use[i]}
+    pieces = []
+    for folder, model in models:
+        images = [model.images[i] for i in model.reg_image_ids()]
+        rows = [(index[image.name], k) for k, image in enumerate(images) if image.name in index]
+        if len(rows) >= MIN_PIECE:
+            mine, theirs = map(list, zip(*rows))
+            pieces.append((folder, [image.name for image in images],
+                           np.array([image.projection_center() for image in images]),
+                           np.array([image.cam_from_world().rotation.matrix().T for image in images]),
+                           mine, theirs))
+    if not pieces:
+        return [], [], np.eye(3), {}
+    arcore = np.array(p.rotations)
+    turns = level_pieces([(arcore[mine], sfm[theirs]) for *_, sfm, mine, theirs in pieces])
+    placements, residuals, where, before, after = [], [], {}, [], []
+    for (folder, names, centers, sfm, mine, theirs), level in zip(pieces, turns):
+        s, yaw, t, missed = align(centers[theirs] @ level.T, p.centers[mine])
+        R = yaw @ level
+        placements.append({"model": folder, "snapshots": len(names), "scale": s,
+                           "rotation": R.tolist(), "translation": t.tolist()})
+        residuals.append(missed)
+        before += list(arcore[mine])
+        after += list(R @ sfm[theirs])
+        for name, center in zip(names, s * centers @ R.T + t):
+            where.setdefault(name, center)
+    return placements, residuals, camera_offset(before, after), where
+
+
+def finish_build(passes, work, models, minutes):
+    """Everything after SfM: placement on ARCore of the first pass, camera roll, report, plan, .rrd."""
     p = passes[0]
     index = {name: i for i, name in enumerate(p.names)}
-    images = [model.images[i] for i in model.reg_image_ids()]
     total = sum(len(q.names) for q in passes)
     segments = arcore_segments(p.times, p.centers)
     main_part = longest_segment(segments)
-    mine = [image for image in images if image.name in index and main_part[index[image.name]]]
-    if len(mine) < 3:
-        print(f"CHYBA  z prvého prechodu sú v mape len {len(mine)} snímky, mapa sa nedá nasadiť na ARCore")
+    placements, residuals, offset, where = place_pieces(p, main_part, models)
+    if not placements:
+        print(f"CHYBA  žiadny kus mapy nemá aspoň {MIN_PIECE} snímok z prvého prechodu, "
+              "mapa sa nedá nasadiť na ARCore")
         return 1
-    rows = [index[image.name] for image in mine]
-    sfm_centers = np.array([image.projection_center() for image in images])
-    mine_centers = np.array([image.projection_center() for image in mine])
-    s, R, t, residuals = align(mine_centers, p.centers[rows])
-    image_rotations = [R @ image.cam_from_world().rotation.matrix().T for image in mine]
-    offset = camera_offset([p.rotations[i] for i in rows], image_rotations)
     roll = roll_degrees(offset)
     tilt = rotation_angle(offset, np.array([[math.cos(math.radians(roll)), -math.sin(math.radians(roll)), 0],
                                             [math.sin(math.radians(roll)), math.cos(math.radians(roll)), 0],
@@ -478,21 +571,21 @@ def finish_build(passes, work, model, pieces, started):
     alignment = {
         "map_pass": p.folder.name, "session": p.session, "images_root": str(p.folder.parent),
         "passes": [q.folder.name for q in passes],
-        "scale": s, "rotation": R.tolist(), "translation": t.tolist(),
+        **placements[0], "pieces": placements[1:],
         "camera_offset": offset.tolist(), "camera_roll_deg": roll, "camera_tilt_deg": tilt,
     }
     (work / "alignment.json").write_text(json.dumps(alignment, indent=2), encoding="utf-8")
 
-    registered = len(images) / total
-    reprojection = model.compute_mean_reprojection_error()
-    minutes = (time.time() - started) / 60
+    by_folder = dict(models)
+    placed = [(by_folder[a["model"]], a) for a in placements]
+    registered = len(where) / total
+    reprojection = max(model.compute_mean_reprojection_error() for model, _ in placed)
     limit_min = LIMITS_BUILD["minutes"] * len(passes)
-    median, p90 = stats(residuals)
     near_quarter = abs(roll / 90 - round(roll / 90)) * 90
     checks = [
-        ("snímok v mape", f"{len(images)}/{total} ({registered:.0%})", "≥ 90 %",
+        ("snímok v mape", f"{len(where)}/{total} ({registered:.0%})", "≥ 90 %",
          registered >= LIMITS_BUILD["registered"]),
-        ("kusov mapy", str(pieces), "1", pieces == LIMITS_BUILD["pieces"]),
+        ("kusov mapy", str(len(models)), "1", len(models) == LIMITS_BUILD["pieces"]),
         ("reprojekčná chyba", f"{reprojection:.2f} px", "< 1,5 px",
          reprojection < LIMITS_BUILD["reprojection_px"]),
         ("čas výpočtu", f"{minutes:.1f} min", f"≤ {limit_min:.0f} min", minutes <= limit_min),
@@ -500,13 +593,20 @@ def finish_build(passes, work, model, pieces, started):
          near_quarter <= 5 and tilt <= 5),
     ]
     facts = [
-        ("3D bodov", str(model.num_points3D())),
-        ("mierka mapy voči ARCore", f"{s:.4f}" + (f" (z {p.folder.name})" if len(passes) > 1 else "")),
-        ("odchýlka SfM od ARCore po nasadení", f"medián {median * 100:.1f} cm, "
-         f"90. percentil {p90 * 100:.1f} cm, max {residuals.max() * 100:.1f} cm"),
+        ("3D bodov", str(sum(model.num_points3D() for model, _ in placed))),
         ("kamera", f"{p.width}×{p.height}, {p.info.get('device', '?')}, "
          f"{p.info.get('camera_configuration', '?')}"),
     ]
+    for number, (a, missed) in enumerate(zip(placements, residuals), 1):
+        median, p90 = stats(missed)
+        piece = f", kus {number} ({a['snapshots']} snímok)" if len(models) > 1 else ""
+        facts += [("mierka mapy voči ARCore" + piece,
+                   f"{a['scale']:.4f}" + (f" (z {p.folder.name})" if len(passes) > 1 else "")),
+                  ("odchýlka SfM od ARCore po nasadení" + piece, f"medián {median * 100:.1f} cm, "
+                   f"90. percentil {p90 * 100:.1f} cm, max {missed.max() * 100:.1f} cm")]
+    if len(placements) < len(models):
+        facts.append(("nenasadené kusy", f"{len(models) - len(placements)}, majú menej než {MIN_PIECE} "
+                      "snímok z prvého prechodu a localize v nich nehľadá"))
     if segments[-1]:
         facts.append(("skoky ARCore v prvom prechode", f"{segments[-1]}, mierka, odchýlka a otočenie "
                       f"sú z najdlhšieho úseku ({main_part.sum()} z {len(p.names)} snímok)"))
@@ -515,17 +615,17 @@ def finish_build(passes, work, model, pieces, started):
     # doing (jumps) or a wrong join; the plan of the first pass cannot show either.
     for q in passes[1:]:
         at = {name: i for i, name in enumerate(q.names)}
-        theirs = [image for image in images if image.name in at]
+        theirs = [name for name in q.names if name in where]
         line = f"{len(theirs)}/{len(q.names)} snímok v mape"
         if len(theirs) >= 3:
-            placed = s * np.array([image.projection_center() for image in theirs]) @ R.T + t
-            _, _, close = ransac_yaw(q.centers[[at[image.name] for image in theirs]], placed)
+            _, _, close = ransac_yaw(q.centers[[at[name] for name in theirs]],
+                                     np.array([where[name] for name in theirs]))
             line += f", ARCore po fite kurzu a posunu do 25 cm pri {close.mean():.0%} snímok"
         facts.append((f"prechod {q.folder.name}", line))
     title = " + ".join(q.folder.name for q in passes)
     write_report(work, f"Mapa z {title}", checks, facts)
-    draw_plan(work / "plan.png", p, {index[image.name] for image in images if image.name in index})
-    save_map(work / "map.rrd", model, s, R, t, sfm_centers)
+    draw_plan(work / "plan.png", p, {index[name] for name in where if name in index})
+    save_map(work / "map.rrd", placed, np.array(list(where.values())))
     return 0 if all(ok for *_, ok in checks) else 2
 
 
@@ -559,18 +659,19 @@ def draw_plan(path, p, registered, px_per_m=100, margin_m=0.5):
     cv2.imwrite(str(path), image)
 
 
-def save_map(path, model, s, R, t, centers):
-    """The point cloud and the cameras in Unity's axes, the same as the monitor shows."""
+def save_map(path, placed, centers):
+    """The point cloud of every (model, placement) and the cameras in Unity's axes, the same as
+    the monitor shows."""
     import rerun as rr
 
-    xyz = np.array([point.xyz for point in model.points3D.values()])
-    colors = np.array([point.color for point in model.points3D.values()], np.uint8)
+    xyz = np.concatenate([a["scale"] * np.array([point.xyz for point in model.points3D.values()])
+                          @ np.array(a["rotation"]).T + a["translation"] for model, a in placed])
+    colors = np.array([point.color for model, _ in placed for point in model.points3D.values()], np.uint8)
     rr.init("frilens_map")
     rr.set_sinks(rr.FileSink(str(path)))
     rr.log("world", rr.ViewCoordinates.LEFT_HAND_Y_UP, static=True)
-    rr.log("world/points", rr.Points3D((s * xyz @ R.T + t) @ S, colors=colors, radii=0.01), static=True)
-    rr.log("world/cameras", rr.Points3D((s * centers @ R.T + t) @ S, colors=[(255, 255, 255)], radii=0.03),
-           static=True)
+    rr.log("world/points", rr.Points3D(xyz @ S, colors=colors, radii=0.01), static=True)
+    rr.log("world/cameras", rr.Points3D(centers @ S, colors=[(255, 255, 255)], radii=0.03), static=True)
     rr.disconnect()
 
 
@@ -672,27 +773,29 @@ def localize(map_work, folder, offset_from=None):
         if best is not None:
             alignment["camera_offset"] = best[0].tolist()
             alignment["_offset_source"] = f"{best[1]}, mimo osi {best[2]:.1f}° (najlepšia mapa telefónu)"
-    model = pycolmap.Reconstruction(map_work / "sfm")
+    # An alignment.json from before 2026-12-24 has no pieces: only the largest one, in sfm/.
+    models = [pycolmap.Reconstruction(map_work / a.get("model", "sfm"))
+              for a in (alignment, *alignment.get("pieces", []))]
     out = map_work / f"localize-{q.folder.name}"
-    camera = next(iter(model.cameras.values()))
+    camera = next(iter(models[0].cameras.values()))
     if (camera.width, camera.height) != (q.width, q.height):
         camera = pycolmap.Camera(model="PINHOLE", width=q.width, height=q.height,
                                  params=np.array(q.intrinsics))
 
-    found = locate(model, map_work, q.folder.parent, q.names, camera, out)
+    found = locate(models, map_work, q.folder.parent, q.names, camera, out)
     return finish_localize(q, alignment, out, found)
 
 
 def finish_localize(q, alignment, out, found):
     """Everything after PnP: errors against ARCore, results.csv and the report."""
     out.mkdir(parents=True, exist_ok=True)
-    s = alignment["scale"]
-    R = np.array(alignment["rotation"])
-    t = np.array(alignment["translation"])
+    placements = [(a["scale"], np.array(a["rotation"]), np.array(a["translation"]))
+                  for a in (alignment, *alignment.get("pieces", []))]
     offset = np.array(alignment["camera_offset"])
     vps, inliers = [], []
     for name in q.names:
-        pose, count = found[name]
+        pose, count, piece = found[name]
+        s, R, t = placements[piece]
         inliers.append(count)
         if pose is None or count < MIN_INLIERS:
             vps.append(None)
@@ -707,11 +810,12 @@ def finish_localize(q, alignment, out, found):
         # The localised pose too (map session, COLMAP axes, world_from_camera row-major), so the
         # errors can be taken apart afterwards without running hloc again.
         writer.writerow(["name", "time_s", "inliers", "error_m", "error_deg", "cx", "cy", "cz"]
-                        + [f"r{a}{b}" for a in range(3) for b in range(3)])
+                        + [f"r{a}{b}" for a in range(3) for b in range(3)] + ["piece"])
         for i, name in enumerate(q.names):
             m, d = result["per_frame"].get(i, ("", ""))
             pose = [f"{v:.6f}" for v in (*vps[i][0], *vps[i][1].ravel())] if vps[i] is not None else [""] * 12
-            writer.writerow([name, f"{q.times[i]:.3f}", inliers[i], m, d] + pose)
+            writer.writerow([name, f"{q.times[i]:.3f}", inliers[i], m, d] + pose
+                            + [found[name][2] + 1 if vps[i] is not None else ""])
 
     limits = LIMITS_SAME if same else LIMITS_OTHER
     share = result["located"] / result["total"]
@@ -740,6 +844,9 @@ def finish_localize(q, alignment, out, found):
               else "ARCore inej relácie po fite kurzu a posunu (4 stupne voľnosti)"),
              ("inlierov (medián, 90. percentil)", "{:.0f}, {:.0f}".format(*stats(inliers))),
              ("otočenie obrazu voči kamere", alignment.get("_offset_source", f"{alignment['map_pass']} (z tejto mapy)"))]
+    if len(placements) > 1:
+        pieces = [found[name][2] for name, v in zip(q.names, vps) if v is not None]
+        facts.append(("nájdených v kusoch mapy", ", ".join(str(pieces.count(k)) for k in range(len(placements)))))
     lag = pose_lag(q.times, q.centers, q.rotations, offset, vps, same)
     if lag:
         facts.append(("časový posun pózy voči obrazu (odhad)",
@@ -794,14 +901,14 @@ def check_math(check):
     check("Umeyama: rotácia", np.allclose(R, true_R, atol=1e-9))
     check("Umeyama: posun", np.allclose(t, [0.3, -2.0, 5.0], atol=1e-9))
 
-    dst_outliers = dst.copy()
-    dst_outliers[:5] += 3.0
-    s, R, t, residuals = align(src, dst_outliers)
-    check("zarovnanie: odľahlé body neťahajú mierku", abs(s - 1.7) < 1e-6)
-    check("zarovnanie: zvyšky odľahlých bodov sú veľké", residuals[:5].min() > 1.0)
-
     yaw = math.radians(37.0)
     Ry = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]])
+    dst_outliers = 1.7 * src @ Ry.T + [0.3, -2.0, 5.0]
+    dst_outliers[:5] += 3.0
+    s, R, t, residuals = align(src, dst_outliers)
+    check("zarovnanie: odľahlé body neťahajú mierku ani kurz", abs(s - 1.7) < 1e-6 and rotation_angle(R, Ry) < 1e-4)
+    check("zarovnanie: zvyšky odľahlých bodov sú veľké", residuals[:5].min() > 1.0)
+
     pts = rng.uniform(-5, 5, size=(40, 3))
     moved = pts @ Ry.T + [1.0, 0.2, -3.0]
     moved[:12] += rng.uniform(1, 3, size=(12, 3))  # 30 % wrong localisations
@@ -979,7 +1086,84 @@ def check_segments(check):
           {(a, b) for a, b in pairs if (int(a[7]) < 5) != (int(b[7]) < 5)} == {("s-map1/4.jpg", "s-map1/5.jpg")})
 
 
-SELFTESTS = (check_math, check_pass, check_evaluate, check_camera_offset, check_gate, check_segments)
+class FakeImage:
+    """As much of pycolmap.Image as place_pieces reads."""
+
+    def __init__(self, name, center, world_from_camera):
+        self.name, self.center = name, center
+        self.rotation = self  # cam_from_world().rotation.matrix()
+        self.matrix = lambda: world_from_camera.T
+
+    def projection_center(self):
+        return self.center
+
+    def cam_from_world(self):
+        return self
+
+
+class FakeModel:
+    def __init__(self, images):
+        self.images = dict(enumerate(images))
+
+    def reg_image_ids(self):
+        return list(self.images)
+
+
+def check_place(check):
+    """A straight corridor walked there and back, in two pieces, each in its own SfM axes."""
+    rng = np.random.default_rng(7)
+    n = 60
+    way = np.linspace(0, 50, n)
+    centers = np.column_stack([np.r_[way, way[::-1]], np.full(2 * n, -1.4), np.zeros(2 * n)])
+    centers += rng.normal(0, 0.03, centers.shape)
+    turn = lambda yaw: np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]])
+    rotations = [turn(math.radians(90 if i < n else -90)) @ small_rotation(rng, 15) for i in range(2 * n)]
+    names = [f"s-map1/{i}.jpg" for i in range(2 * n)]
+    p = Pass(Path("s-map1"), names, np.arange(2 * n) * 0.5, centers, rotations,
+             np.array([R[:, 2] for R in rotations]), (1, 1, 1, 1), 1, 1, {})
+    roll = math.radians(88.0)
+    offset = np.array([[math.cos(roll), -math.sin(roll), 0], [math.sin(roll), math.cos(roll), 0],
+                       [0, 0, 1]]) @ small_rotation(rng, 5)
+
+    def piece(rows):
+        s, R, t = rng.uniform(0.5, 2), rotation(rng), rng.normal(size=3)  # ARCore ≈ s · R · sfm + t
+        images = [FakeImage(names[i], R.T @ (centers[i] + rng.normal(0, 0.05, 3) - t) / s,
+                            R.T @ rotations[i] @ offset @ small_rotation(rng, 0.3)) for i in rows]
+        return FakeModel(images), R
+
+    there, R_there = piece(range(n + 5))
+    back, R_back = piece(range(n, 2 * n))
+    crumb, _ = piece(range(4))
+    placements, residuals, found, where = place_pieces(
+        p, np.ones(2 * n, bool), [("sfm", there), ("sfm/models/2", back), ("sfm/models/0", crumb)])
+    check("nasadenie: oba smery chodby, omrvinka nie", [a["model"] for a in placements] == ["sfm", "sfm/models/2"])
+    down = [np.array(a["rotation"]) @ R.T @ [0, 1, 0] for a, R in zip(placements, (R_there, R_back))]
+    check("nasadenie: v rovnej chodbe mapa nie je naklonená",
+          all(math.degrees(math.acos(min(1.0, d[1]))) < 0.5 for d in down))
+    check("nasadenie: polohy do 15 cm", max(r.max() for r in residuals) < 0.3
+          and max(np.median(r) for r in residuals) < 0.15)
+    check("nasadenie: otočenie kamery", rotation_angle(found, offset) < 1.0)
+    check("nasadenie: každá snímka raz, v metroch ARCore", len(where) == 2 * n
+          and max(np.linalg.norm(where[a] - c) for a, c in zip(names, centers)) < 0.3)
+
+    # The same session, a query seen by the second piece: its pose goes through that piece's placement.
+    pose = lambda i: type("Pose", (), {"inverse": lambda self: type("Inverse", (), {
+        "translation": back.images[i].center, "rotation": type("Rotation", (), {
+            "matrix": lambda self: back.images[i].matrix().T})()})()})()
+    alignment = {"map_pass": "s-map1", "session": p.session, "camera_offset": offset.tolist(),
+                 **placements[0], "pieces": placements[1:]}
+    q = Pass(Path(tempfile.mkdtemp(prefix="frilens-place-")) / "s-map1", names[n:], p.times[n:], centers[n:],
+             rotations[n:], p.forwards[n:], (1, 1, 1, 1), 1, 1, {})
+    out = q.folder.parent / "localize"
+    with contextlib.redirect_stdout(io.StringIO()):  # its report would drown the selftest's lines
+        finish_localize(q, alignment, out, {name: (pose(i), 100, 1) for i, name in enumerate(q.names)})
+    with open(out / "results.csv", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    check("lokalizácia v druhom kuse: póza cez jeho nasadenie",
+          len(rows) == n and max(float(r["error_m"]) for r in rows) < 0.3 and {r["piece"] for r in rows} == {"2"})
+
+
+SELFTESTS = (check_math, check_pass, check_evaluate, check_camera_offset, check_gate, check_segments, check_place)
 
 
 def selftest():
@@ -1018,6 +1202,8 @@ def main(argv=None):
     find.add_argument("map", help="výstup build (…-hloc)")
     find.add_argument("folder", help="priečinok frilens-…-mapN s prechodom na lokalizáciu")
     find.add_argument("--offset-from", help="vziať otočenie obrazu z tejto mapy (…-hloc); inak z najlepšej mapy telefónu")
+    again = sub.add_parser("place", help="znova nasadí hotovú mapu na ARCore a prepíše jej správu, mapu nepočíta")
+    again.add_argument("map", help="výstup build (…-hloc)")
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
@@ -1027,6 +1213,8 @@ def main(argv=None):
         return build(args.folder, args.out)
     if args.command == "localize":
         return localize(args.map, args.folder, args.offset_from)
+    if args.command == "place":
+        return place(args.map)
     parser.print_help()
     return 1
 

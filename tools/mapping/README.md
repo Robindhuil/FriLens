@@ -106,7 +106,23 @@ $py = "$env:USERPROFILE\frilens-venv\Scripts\python.exe"
 & $py tools\mapping\frilens_map.py build <logs>\frilens-…-map1
 & $py tools\mapping\frilens_map.py build <logs>\frilens-A-map1 <logs>\frilens-B-map1   # spojená mapa
 & $py tools\mapping\frilens_map.py localize <logs>\frilens-…-map1-hloc <logs>\frilens-…-map2
+& $py tools\mapping\frilens_map.py place <logs>\frilens-…-map1-hloc   # hotovú mapu nasadí znova, sekundy
 ```
+
+**Čo mapa berie z ARCore.** Dvojice snímok jednej relácie vzdialené viac než 3 m sa nepárujú
+a polohy prvého prechodu idú do COLMAPu ako priors, inak sa mapa na rovnakých dverách zloží na
+seba ([break room](../../docs/findings/2026-12-22-break-room-zamena-dveri-a-priory.md)). Kde
+ARCore skočil, prechod sa delí a priors, mierka aj odchýlka sú z najdlhšieho úseku. Náklon mapy
+sa berie z natočení kamery, z polôh len kurz, posun a mierka: v rovnej chodbe polohy náklon
+neurčia ([chodby](../../docs/findings/2026-12-24-chodby-naklon-mapy-a-dva-smery.md)).
+
+**Mapa z viacerých kusov.** Keď COLMAP cestu tam a späť nespojí, kusy s aspoň 10 snímkami sa
+nasadia na ARCore každý zvlášť (`pieces` v `alignment.json`) a `localize` hľadá vo všetkých.
+Správa vtedy v riadku „kusov mapy“ hlási nesplnenú hranicu, aj keď sa mapa dá použiť: kusy voči
+sebe drží len ARCore, nie obraz.
+
+Mapa z verzie pred 24. 12. 2026 potrebuje raz `place` a potom znova `localize`. Ten použije
+uložené príznaky a páry, takže trvá asi minútu a pol namiesto štvrťhodiny.
 
 **Spojená mapa** vznikne z viacerých prechodov naraz, aj z rôznych relácií. Snímky všetkých
 idú do jednej rekonštrukcie a spoja sa podľa obrazu: dvojice cez prechody nájde NetVLAD, pózy

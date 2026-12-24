@@ -27,6 +27,19 @@ Opravy po prvom prechode s GoPro
 - `frilens_gopro.py`: zhoda času vyradí skoky ARCore nad 10 rad/s (korelácia 0,47 → 0,92) a
   rozchod hodín počíta z 30-sekundových okien po celom prechode, nie len z okrajov. Snímky
   berie len z úseku, ktorý dobré okná pokrývajú.
+- **Mapa sa v rovnej chodbe nenasadí naklonená.** Polohy kamery tam ležia na priamke a otočenie
+  okolo nej neurčia, mapy z fakulty boli naklonené až o 44°. `frilens_map.py` berie náklon
+  z natočení kamery (ARCore pozná zvislicu) a z polôh len kurz, posun a mierku
+  ([zápis](docs/findings/2026-12-24-chodby-naklon-mapy-a-dva-smery.md)).
+- **Kusy, ktoré COLMAP nespojí, sa nezahodia.** V chodbe sa cesta tam a späť niekedy nespojila
+  a nástroj si nechal len väčšiu polovicu. Každý kus s aspoň 10 snímkami sa teraz nasadí na
+  ARCore zvlášť a `localize` hľadá vo všetkých. Omrvinky pod 10 snímok sa už nerátajú ako kusy.
+- **Rovnaké miesta ďaleko od seba mapu nezložia.** V break roome sa párovali dvojice rovnakých
+  dverí 9 m od seba. Dvojice jednej relácie vzdialené podľa ARCore viac než 3 m sa vyradia
+  a polohy ARCore prvého prechodu idú do COLMAPu ako priors
+  ([zápis](docs/findings/2026-12-22-break-room-zamena-dveri-a-priory.md)).
+- Skok ARCore (nad 1 m rýchlejšie než 2 m/s) rozdelí prechod pri stavbe mapy na úseky. Priors,
+  mierka a odchýlka v správe sú z najdlhšieho.
 - `frilens_gopro.py` ukladá snímky z GoPro otočené o 90° proti smeru hodín, ako telefón na
   výšku. SuperPoint ani LightGlue nie sú voči otočeniu odolné: telefón sa v mape
   z neotočených snímok našiel v 10 % snímok, z otočených v 83 %.
@@ -45,6 +58,8 @@ Opravy po prvom prechode s GoPro
   vyberajú dvojice len vnútri prechodu. Metre a osi dá prvý prechod. Správa ukazuje pri
   ďalších prechodoch, koľko ich snímok sa zaradilo a či ich ARCore s mapou sedí. Na meranie
   z fakulty, kde skončil každý prechod v inej relácii.
+- `frilens_map.py place <mapa>` znova nasadí hotovú mapu na ARCore a prepíše jej správu, bez
+  výpočtu mapy. Pre mapy postavené pred opravou náklonu.
 
 ## [0.4.2-alpha] — nevydané
 
